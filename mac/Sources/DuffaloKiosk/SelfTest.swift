@@ -71,6 +71,10 @@ struct SelfTest {
     }
 }
 
+private final class SnapshotWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
 /// `DuffaloKiosk --settings-snapshot dir` draws each Settings tab to dir/settings-<tab>.png
 /// and quits.
 @MainActor
@@ -87,14 +91,21 @@ enum SettingsSnapshot {
         for (name, view) in tabs {
             let host = NSHostingView(rootView: view.frame(width: 520).fixedSize(horizontal: false, vertical: true))
             let size = host.fittingSize
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = SnapshotWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = host
             host.frame = NSRect(origin: .zero, size: size)
+            // Controls are drawn in colour only in the active app's key window, so make this
+            // one key, far off-screen, for as long as it takes to draw.
+            NSApp.activate(ignoringOtherApps: true)
+            window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            window.makeKeyAndOrderFront(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             host.layoutSubtreeIfNeeded()
             guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
             host.cacheDisplay(in: host.bounds, to: rep)
             let url = dir.appendingPathComponent("settings-\(name).png")
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            window.orderOut(nil)
             print("wrote \(url.path)")
         }
         exit(0)

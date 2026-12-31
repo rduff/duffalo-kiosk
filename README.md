@@ -1,20 +1,96 @@
 # Duffalo Kiosk
 
-An always-on display for a spare screen. It shows:
+An always-on display for a spare screen. It shows the date and time, the weather, a quotation, what happened on this day in history, and a slowly changing photo backdrop: from Unsplash, an album in Apple Photos or a folder of your own pictures.
 
-- the date and time
-- the weather
-- a quotation that changes every 20 seconds
-- what happened on this day in history
-- a slowly changing photo backdrop
+![Duffalo Kiosk on a widescreen display: the date and time, a quotation, the forecast and two stories from this day in history, over a photo of a mountain valley reflected in a lake](docs/images/wide.jpg)
 
-It's laid out to fit any screen: widescreen, 4:3 or portrait, at any resolution.
+It's laid out to fit any screen, at any resolution: widescreen, 4:3 or portrait.
 
-A signed Mac app is on the way. Until then, it runs as a small Node server that you open in a browser, full screen.
+<p>
+  <img src="docs/images/portrait.jpg" alt="The same display on a portrait screen, with the panels stacked" height="420">
+  &nbsp;
+  <img src="docs/images/compact.jpg" alt="The same display on a 4:3 screen" height="420">
+</p>
 
-## Run it
+It comes as a Mac app, or as a small Node server you can open in any browser.
 
-You need [Node.js](https://nodejs.org/) 20 or later.
+## The Mac app
+
+The app shows the display full screen on the monitor you choose. It keeps that screen awake, hides the pointer when it's idle, and reloads the page if anything freezes. It needs macOS 14 (Sonoma) or later.
+
+**Downloads:** signed, notarized downloads will come with the first release. Until then, build it yourself, which needs Xcode or its command-line tools (`xcode-select --install`):
+
+```bash
+git clone https://github.com/rduff/duffalo-kiosk.git
+cd duffalo-kiosk/mac
+./build.sh
+open "build/Duffalo Kiosk.app"
+```
+
+`./build.sh` builds `mac/build/Duffalo Kiosk.app` for Intel and Apple silicon. Copy it to Applications to keep it. If you have an Apple Developer ID, `./build.sh --release` signs the app with it, so macOS remembers the permissions you grant across builds.
+
+### Setting it up
+
+Open Settings with ⌘,. If the display fills your main screen, move the pointer to the top edge to see the menu bar. Changes appear on the display within a second.
+
+<p>
+  <img src="docs/images/settings-general.png" alt="Settings, General tab: the display to use, fill the display, keep the display awake, open at login, layout and text size" width="49%">
+  <img src="docs/images/settings-buttons.png" alt="Settings, Buttons tab: the headlines button and extra buttons that open web pages" width="49%">
+</p>
+
+- **General:**
+  - **Display:** which display to use.
+  - **Display options:** fill the display or run in a window, keep the display awake, and open at login.
+  - **Layout and text size:** the layout, which fits the screen's shape by default, and how large everything is.
+- **Panels:**
+  - **What to show:** turn any panel off.
+  - **Clock:** switch to 24-hour time.
+  - **Weather:** your location (latitude and longitude; right-click a spot in Apple Maps to copy them) and the units.
+  - **Photo backdrop:** where the photos come from and how they're shown.
+- **Buttons:** round buttons in the corner of the display. The ☰ button opens the latest headlines; add your own to open any web page, such as a smart-home dashboard.
+
+The **Display** menu has **Reload** (⌘R) and **Fill the Display** (⌃⌘F), which switches between full screen and a window.
+
+### The photo backdrop
+
+<img src="docs/images/settings-panels.png" alt="Settings, Panels tab: the panels to show, 24-hour time, the weather location and units, and the photo backdrop set to an album in Photos" width="420" align="right">
+
+Choose where the photos come from:
+
+- **An album in Photos:** Favorites, any of your albums, or a shared album. The first time, the app asks for permission to read your library. Photos that are only in iCloud are downloaded as needed.
+- **A folder:** any folder of pictures (JPEG, HEIC, PNG and most other formats), optionally with its subfolders.
+- **Unsplash:** a new landscape photo each day. This needs a free access key from [Unsplash](https://unsplash.com/developers).
+
+From a large album or folder, the app shows up to 1,000 photos, a different selection each day. Photos are scaled to the screen and kept in a cache, which the app clears out after 30 days.
+
+You can change the photo every 1 to 60 minutes. Each photo can either fill the screen, cropping its edges, or be shown whole on a blurred copy of itself, which suits portrait photos on a landscape screen.
+
+If the photos can't be read (permission was turned off, or the folder is gone), the backdrop shows the Unsplash photos already saved instead.
+
+<br clear="right">
+
+### Privacy
+
+The app sends nothing about you anywhere. It fetches:
+
+- the forecast for the location you entered, from the National Weather Service;
+- the day's history stories from Wikipedia;
+- headlines from an RSS feed;
+- a daily photo from Unsplash, if you use it.
+
+Your photos never leave your Mac: the app reads them from Photos or your folder and shows them on the display. You can turn off Photos access at any time in System Settings › Privacy & Security › Photos.
+
+### Where it keeps things
+
+- **Settings:** `~/Library/Application Support/Duffalo Kiosk/settings.json`. You can edit this file instead of using the Settings window; it uses the format described under [Settings file](#settings-file).
+- **Saved data:** feed data, saved backdrops and scaled photos are in the same folder.
+- **Log:** `~/Library/Logs/Duffalo Kiosk/`.
+
+To remove the app completely, quit it, turn off **Open at login**, then delete the app and these two folders.
+
+## Running it in a browser
+
+Without the Mac app, the display runs as a small Node server that you open in a browser, full screen. This works on any computer with [Node.js](https://nodejs.org/) 20 or later:
 
 ```bash
 git clone https://github.com/rduff/duffalo-kiosk.git
@@ -25,21 +101,19 @@ npm start
 
 Then open <http://localhost:3000/kiosk/> and make the window full screen. The server listens only on this machine (127.0.0.1), not on your network.
 
-## The Mac app (in progress)
+The Node server reads its settings from `~/.kiosk-settings.json`; set `KIOSK_SETTINGS` to use another path. Changes reach the screen within a minute, and a file with a mistake in it is ignored, so the last good settings stay.
 
-`mac/` holds a native Mac app that shows the same page without Node or a browser. It fetches the feeds itself, fills a chosen display, keeps the screen awake, hides an idle pointer, reloads the page if it crashes or freezes, and has a Settings window (⌘,) for everything below. Its backdrop can also show an album from Apple Photos or a folder of pictures. It needs macOS 14 or later and Xcode's command-line tools to build:
+For the photo backdrop, put a free [Unsplash](https://unsplash.com/developers) access key in `~/.kiosk.env`:
 
-```bash
-cd mac
-./build.sh            # builds mac/build/Duffalo Kiosk.app for this Mac
-./build.sh --release  # signs with your Developer ID instead
+```
+UNSPLASH_ACCESS_KEY=your-key
 ```
 
-The app keeps its settings in `~/Library/Application Support/Duffalo Kiosk/settings.json` (same format as below) and its log in `~/Library/Logs/Duffalo Kiosk/`. Signed, notarized downloads will come with the first release.
+Without a key the backdrop stays plain grey and everything else works. Photos are kept in `images/backgrounds/`, so any images you put there are shown too. Apple Photos albums and folders elsewhere are Mac app only.
 
-## Settings
+## Settings file
 
-Settings live in `~/.kiosk-settings.json`; set `KIOSK_SETTINGS` to use another path. The file only needs what you want to change; everything else keeps its default. Changes reach the screen within a minute, and a file with a mistake in it is ignored, so the last good settings stay.
+The Mac app and the Node server use the same settings format. The file only needs what you want to change; everything else keeps its default.
 
 ```json
 {
@@ -66,17 +140,7 @@ Settings live in `~/.kiosk-settings.json`; set `KIOSK_SETTINGS` to use another p
 | `controls.news` | `true` | The ☰ button, which opens the latest headlines |
 | `controls.links` | `[]` | More corner buttons, each opening a page: `{ "icon": "⌂", "label": "Home", "url": "http://…" }` |
 
-To try a layout or size without editing the file, add `?layout=portrait` or `?textScale=1.2` to the address.
-
-### Photo backdrop
-
-The backdrop downloads one new landscape photo a day from [Unsplash](https://unsplash.com/developers). It needs a free Unsplash access key. Put the key in `~/.kiosk.env`:
-
-```
-UNSPLASH_ACCESS_KEY=your-key
-```
-
-Without a key the backdrop stays plain grey and everything else works. Photos are kept in `images/backgrounds/`, so any images you put there are shown too.
+To try a layout or size in a browser without editing the file, add `?layout=portrait` or `?textScale=1.2` to the address.
 
 ## Where things come from
 
@@ -84,10 +148,23 @@ Without a key the backdrop stays plain grey and everything else works. Photos ar
 - **This day in history:** Wikipedia's [On this day](https://api.wikimedia.org/wiki/Feed_API/Reference/On_this_day), with text under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
 - **Quotations:** about 8,700 entries from John Bartlett's *Familiar Quotations*, 9th edition (1901), from [Project Gutenberg](https://www.gutenberg.org/ebooks/27889). It's in the public domain. `extract_quotes.py` rebuilds `quotes.json` from the Gutenberg EPUB.
 - **Headlines (☰):** The New York Times home-page RSS feed, for personal use.
-- **Beautiful News (off by default):** saves one chart a day from [informationisbeautiful.net](https://informationisbeautiful.net/beautifulnews/), for personal use. It needs Google Chrome installed.
+- **Beautiful News (off by default, Node server only):** saves one chart a day from [informationisbeautiful.net](https://informationisbeautiful.net/beautifulnews/), for personal use. It needs Google Chrome installed.
 
-## License
+## For developers
+
+- **Code layout:**
+  - The display is one page: `index.html` and `styles.css`.
+  - `server.js` serves the page and its feeds for browsers.
+  - `mac/` holds the Mac app, a Swift package. The app serves the same page to a built-in web view and fetches the feeds itself, in `mac/Sources/DuffaloKiosk/`.
+- **Testing the app without a person at the screen:** the app has options for this. Set `DUFFALO_KIOSK_HOME` to a scratch folder to keep test runs away from your real settings.
+  - `--self-test out.png --size 1920x1080` renders the display to an image.
+  - `--settings-snapshot dir` draws each Settings tab.
+  - `--photos-report` checks Photos access and lists albums. Start the app with `open`, not straight from a shell, so macOS asks for permission on the app's behalf.
+
+## Credits and license
 
 MIT. See [LICENSE](LICENSE).
 
-The weather icons are [Meteocons](https://github.com/basmilius/meteocons) by Bas Milius, under the MIT license ([images/icons/LICENSE-meteocons.txt](images/icons/LICENSE-meteocons.txt)).
+- The weather icons are [Meteocons](https://github.com/basmilius/meteocons) by Bas Milius, under the MIT license ([images/icons/LICENSE-meteocons.txt](images/icons/LICENSE-meteocons.txt)).
+- The photo in the screenshots is [Oolah Valley](https://commons.wikimedia.org/wiki/File:Oolah_Valley_(16089307144).jpg), Gates of the Arctic National Park: NPS photo by Cadence Cook, in the public domain.
+- The stories in the screenshots are from Wikipedia, under CC BY-SA, with public-domain portraits of Queen Victoria (Alexander Bassano, 1882) and Arthur Guinness.

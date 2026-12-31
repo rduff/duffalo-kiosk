@@ -197,8 +197,10 @@ struct BackdropSection: View {
                 ForEach(albums) { album in
                     Text("\(album.title) (\(album.count))").tag(String?.some(album.id))
                 }
-                if let missing = store.settings.panels.background.album, !albums.contains(where: { $0.id == missing }), !albums.isEmpty {
-                    Text("\(store.settings.panels.background.albumTitle ?? "Album") (not found)").tag(String?.some(missing))
+                if let missing = store.settings.panels.background.album, !albums.contains(where: { $0.id == missing }) {
+                    // Until the album list has loaded, show the saved name rather than a blank menu.
+                    let title = store.settings.panels.background.albumTitle ?? "Album"
+                    Text(albums.isEmpty ? title : "\(title) (not found)").tag(String?.some(missing))
                 }
             }
             .onChange(of: store.settings.panels.background.album) { _, id in
