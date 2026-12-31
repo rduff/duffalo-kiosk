@@ -7,31 +7,11 @@ import axios from 'axios';
 import fastify from "fastify";
 import cors from "@fastify/cors";
 import staticPlugin from "@fastify/static";
-import puppeteer from "puppeteer-core";
 
 const app_filename = fileURLToPath(import.meta.url);
 const app_directory = path.dirname(app_filename);
 const hostname = os.hostname();
 const app = fastify({ routerOptions: { ignoreTrailingSlash: true } });
-
-function findChromiumPath() {
-    const candidates = [
-        process.env.BROWSER,
-        process.env.CHROME,
-        "/usr/bin/chromium-browser",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    ];
-    for (const p of candidates) {
-        if (!p) continue;
-        try {
-            if (fs.existsSync(p)) return p;
-        } catch (e) {
-            // ignore
-        }
-    }
-    return null;
-}
 
 // Secrets live outside the repo (and outside the rsync deploy) so they are never
 // committed. Format is plain KEY=VALUE lines; anything already in the environment wins.
@@ -50,7 +30,6 @@ function loadSecrets(file) {
     }
 }
 
-const chromiumPath = findChromiumPath();
 loadSecrets(process.env.KIOSK_ENV || path.join(os.homedir(), ".kiosk.env"));
 const UNSPLASH_ACCESS_KEY = process.env.UNSPLASH_ACCESS_KEY;
 const logfile = process.env.LOG || path.join(app_directory, "kiosk.log");
@@ -71,7 +50,7 @@ const DEFAULT_SETTINGS = {
         weather: { enabled: true, location: null, units: "imperial" }, // location: "lat,lon"
         history: { enabled: true },
         quotes: { enabled: true },
-        // Off unless asked for: it saves charts from informationisbeautiful.net, for personal use.
+        // Off unless asked for: a chart a day from informationisbeautiful.net's Beautiful News.
         beautiful: { enabled: false },
     },
     controls: {
@@ -117,7 +96,7 @@ const settings = {
 async function downloadImage(imageUrl, outputPath) {
     const response = await axios.get(imageUrl, {
         responseType: 'stream',
-        headers: { 'User-Agent': 'Mozilla/5.0' },
+        headers: { 'User-Agent': 'Duffalo-Kiosk/1.0 (https://github.com/rduff/duffalo-kiosk)' },
     });
     const writer = fs.createWriteStream(outputPath);
     response.data.pipe(writer);
@@ -420,63 +399,30 @@ const update = {
             return null;
         }
     },
+    // One chart a day from Beautiful News (CC BY-SA 4.0; the page credits it). The random
+    // page redirects to a story whose HTML names its chart in an og:image tag.
     beautiful: async () => {
-        let browser;
         try {
-            if (!chromiumPath) {
-                log("No Chromium/Chrome executable found; skipping beautiful update. Set BROWSER env to override.");
-                return null;
-            }
-            log(`Launching Puppeteer with executable: ${chromiumPath}`);
-            browser = await puppeteer.launch({
-                executablePath: chromiumPath,
-                headless: true,
-                env: { ...process.env, CHROMIUM_FLAGS: '' },
-                args: [
-                    "--no-sandbox",
-                    "--disable-setuid-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--disable-gpu",
-                    "--single-process",
-                    "--disable-extensions",
-                    "--disable-background-networking",
-                    "--disable-background-timer-throttling",
-                    "--disable-breakpad",
-                    "--disable-client-side-phishing-detection",
-                    "--disable-default-apps",
-                    "--disable-hang-monitor",
-                    "--disable-popup-blocking",
-                    "--disable-prompt-on-repost",
-                    "--disable-software-rasterizer",
-                    "--no-first-run",
-                    // No --remote-debugging-port here: 9222 belongs to the kiosk browser,
-                    // and whichever process binds it first wins. Puppeteer does not need it.
-                    "--ignore-certificate-errors",
-                ],
+            const resp = await axios.get("https://informationisbeautiful.net/beautifulnews/random", {
+                headers: { 'User-Agent': 'Duffalo-Kiosk/1.0 (https://github.com/rduff/duffalo-kiosk)', 'Accept': 'text/html' },
+                responseType: 'text', timeout: 15000,
             });
-            const page = await browser.newPage();
-            await page.goto("https://informationisbeautiful.net/beautifulnews/random", {
-                waitUntil: "networkidle2",
-            });
-            const imageUrl = await page.evaluate(() => {
-                const img = document.querySelector("img.bn-single-image--image");
-                return img ? img.src : null;
-            });
-            if (!imageUrl) throw new Error("No image found on the page");
+            const match = String(resp.data).match(/<meta[^>]+property="og:image"[^>]+content="(https:\/\/[^"]+)"/);
+            if (!match || !/\.(png|jpe?g|svg|webp)$/i.test(match[1].split("?")[0])) throw new Error("No chart found on the page");
+            const imageUrl = match[1];
             const filename = path.basename(imageUrl.split("?")[0]);
-            const outputPath = path.join(app_directory, "images", "beautiful", filename);
-            await downloadImage(imageUrl, outputPath);
+            const dir = path.join(app_directory, "images", "beautiful");
+            fs.mkdirSync(dir, { recursive: true });
+            const outputPath = path.join(dir, filename);
+            if (!fs.existsSync(outputPath)) {
+                await downloadImage(imageUrl, outputPath);
+                log(`Saved Beautiful News chart ${filename}`);
+            }
             return { url: path.join("images", "beautiful", filename) };
         }
         catch (err) {
             log(`Error updating beautiful data graphics\n${err.message}`);
             return null;
-        }
-        finally {
-            if (browser) {
-                try { await browser.close(); }
-                catch (closeErr) { log("Error closing browser in update.beautiful:", closeErr); }
-            }
         }
     }
 }

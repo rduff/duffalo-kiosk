@@ -14,7 +14,6 @@
     "@fastify/static": "^9.0.0",
     "axios": "^1.11.0",
     "fastify": "^5.4.0",
-    "puppeteer-core": "^24.16.0",
     "ws": "^8.20.0"
   },
   "author": "Robert Duff",
@@ -22,5 +21,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/rduff/duffalo-kiosk.git"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.43.1"
   }
 }

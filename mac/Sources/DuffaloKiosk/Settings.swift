@@ -17,8 +17,8 @@ struct KioskSettings: Codable, Equatable, Sendable {
         var weather = Weather()
         var history = Toggle()
         var quotes = Toggle()
-        // Saves charts from informationisbeautiful.net with a headless browser, which the app
-        // doesn't carry; it stays off here and shows only images already in its folder.
+        // A chart a day from Information is Beautiful's Beautiful News (CC BY-SA 4.0); off
+        // unless chosen.
         var beautiful = Toggle(enabled: false)
     }
 

@@ -25,6 +25,8 @@ enum Feeds {
                   fetch: { try await news($0.controls.newsFeed ?? "") }),
             .init(name: "quotes", ttl: 24 * 3600, dailyAt: (0, 20), persist: false,
                   enabled: { $0.panels.quotes.enabled }, fetch: { _ in try quotes() }),
+            .init(name: "beautiful", ttl: 24 * 3600, dailyAt: (0, 20), persist: false, served: false,
+                  enabled: { $0.panels.beautiful.enabled }, fetch: { _ in try await beautiful() }),
             .init(name: "backgrounds", ttl: 24 * 3600, dailyAt: (0, 20), persist: false, served: false,
                   enabled: { $0.panels.background.enabled && $0.panels.background.source == "unsplash" && !$0.panels.background.unsplashKey.isEmpty },
                   key: { $0.panels.background.unsplashKey },
@@ -167,6 +169,27 @@ enum Feeds {
         let picked = Array(all.shuffled().prefix(100))
         log("Selected \(picked.count) quotes from \(all.count) in the local collection")
         return try encode(picked)
+    }
+
+    // MARK: - Beautiful News
+
+    /// Saves one chart a day. The site's random page redirects to a story, whose page names
+    /// its chart image in an og:image tag; the charts are under CC BY-SA 4.0, and the page
+    /// credits them.
+    static func beautiful() async throws -> Data {
+        let html = String(decoding: try await get("https://informationisbeautiful.net/beautifulnews/random", accept: "text/html"), as: UTF8.self)
+        guard let range = html.range(of: #"<meta[^>]+property="og:image"[^>]+content="([^"]+)""#, options: .regularExpression),
+              let urlRange = html[range].range(of: #"https://[^"]+"#, options: .regularExpression),
+              let url = URL(string: String(html[range][urlRange])),
+              ["png", "jpg", "jpeg", "svg", "webp"].contains(url.pathExtension.lowercased()) else {
+            throw FetchError("no chart found on the Beautiful News page")
+        }
+        let dest = Paths.beautiful.appendingPathComponent(url.lastPathComponent)
+        if !FileManager.default.fileExists(atPath: dest.path) {
+            try await get(url.absoluteString, accept: "image/*").write(to: dest, options: .atomic)
+            log("saved Beautiful News chart \(dest.lastPathComponent)")
+        }
+        return try encode(["file": dest.lastPathComponent])
     }
 
     // MARK: - Backgrounds (Unsplash)

@@ -11,7 +11,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@400..700&family=Lora:ital,wght@0,400..700;1,400..700&family=Montserrat:ital,wght@0,100..900;1,100..900&family=Mulish:ital,wght@0,200..1000;1,200..1000&family=Tangerine:wght@400;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=18">
+    <link rel="stylesheet" href="styles.css?v=19">
 </head>
 
 <body>
@@ -91,9 +91,10 @@
         // screens of the same shape everything scales with the root font; between shapes,
         // the grid in styles.css rearranges the panels.
         const LAYOUTS = {
-            wide: { width: 1920, height: 1080 },     // 16:9, 16:10, ultrawide
-            compact: { width: 1440, height: 1080 },  // 4:3, 5:4, square
-            portrait: { width: 1080, height: 1920 }, // any screen taller than wide
+            // minRem: the narrowest the layout can be, in rem, and still leave the quote room.
+            wide: { width: 1920, height: 1080, minRem: 84 },     // 16:9, 16:10, ultrawide
+            compact: { width: 1440, height: 1080, minRem: 84 },  // 4:3, 5:4, square
+            portrait: { width: 1080, height: 1920, minRem: 50 }, // any screen taller than wide
         };
         function chooseLayout(width, height) {
             const ratio = width / height;
@@ -104,7 +105,11 @@
             const name = LAYOUTS[settings.layout] ? settings.layout : chooseLayout(width, height);
             const design = LAYOUTS[name];
             const scale = Math.min(width / design.width, height / design.height) * (Number(settings.textScale) || 1);
-            document.documentElement.style.fontSize = `${Math.max(16 * scale, 6).toFixed(2)}px`;
+            // The weather and history columns are fixed widths in rem; a large text size on a
+            // narrow screen would leave the quote nowhere to go, so the text grows only as far
+            // as leaves the middle column about 20rem.
+            const root = Math.min(16 * scale, width / design.minRem);
+            document.documentElement.style.fontSize = `${Math.max(root, 6).toFixed(2)}px`;
             document.body.dataset.layout = name;
             calendar.fit();
             if (weather.wrapper.isConnected) weather.render(); // brings back periods fit() dropped
@@ -227,7 +232,7 @@
             },
             slide: entry => createNode("div", { class: "slide", "data-bg": entry.url, ...(entry.credit ? { "data-credit": JSON.stringify(entry.credit) } : {}) }),
             // "Photo by … on Unsplash" for the photo showing, linked as Unsplash asks.
-            creditNode: createNode("div", { id: "photo-credit", hidden: "" }),
+            creditNode: createNode("span", { id: "photo-credit", hidden: "" }),
             showCredit(slide) {
                 const node = bg.creditNode;
                 node.innerHTML = "";
@@ -271,7 +276,7 @@
                 if (!bg.json.length) throw new Error("no backdrops to show yet");
                 shuffle(bg.json);
                 bg.json.forEach(entry => bg.wrapper.appendChild(bg.slide(entry)));
-                if (!bg.creditNode.isConnected) document.body.appendChild(bg.creditNode);
+                if (!bg.creditNode.isConnected) credits.prepend(bg.creditNode);
                 await bg.loadSlide(bg.wrapper.children[bg.index]);
                 bg.wrapper.children[bg.index].classList.add("active");
                 bg.showCredit(bg.wrapper.children[bg.index]);
@@ -317,9 +322,21 @@
             }
         };
 
+        // Credits for what's on screen, in one line in the bottom-left corner.
+        const credits = createNode("div", { id: "credits" });
+        document.body.appendChild(credits);
+
         const beautiful = {
             name: "beautiful",
             wrapper: createNode("div", { id: "beautiful" }),
+            // Beautiful News charts are free to show with this credit (CC BY-SA 4.0).
+            creditNode: createNode("span", { id: "chart-credit", children: [
+                document.createTextNode("Chart: "),
+                createNode("a", { href: "https://informationisbeautiful.net/beautifulnews/", text: "David McCandless, InformationIsBeautiful.net" }),
+                document.createTextNode(" ("),
+                createNode("a", { href: "https://creativecommons.org/licenses/by-sa/4.0/", text: "CC BY-SA 4.0" }),
+                document.createTextNode(")"),
+            ] }),
             api: async () => { return await fetch(`${api}/list/beautiful`).then(res => res.json()); },
             interval: 60000, // 1 minute in milliseconds
             loadSlide(slide) {
@@ -333,6 +350,8 @@
                 if (beautiful.intervalId) clearInterval(beautiful.intervalId);
                 const json = await beautiful.api();
                 if (!Array.isArray(json)) throw new Error(`beautiful API returned no list: ${JSON.stringify(json).slice(0, 120)}`);
+                if (!json.length) throw new Error("no charts to show yet");
+                credits.append(beautiful.creditNode);
                 shuffle(json);
                 json.forEach(image => {
                     const slide = createNode("img", { class: "slide", "data-src": image });
@@ -374,16 +393,31 @@
             },
             // Only the showing card (and, while it fades out, the last one) is in the page, so
             // the panel is as tall as the quote it shows.
+            // A quote too long for this screen (a long passage at a large text size on a small
+            // screen) is skipped: its card may take at most 35% of the screen's height and must
+            // not push anything off the bottom.
+            fits: card => card.offsetHeight <= innerHeight * 0.35 && document.documentElement.scrollHeight <= innerHeight + 1,
             next: () => {
                 if (!quotes.items?.length) return;
-                quotes.index = (quotes.index + 1) % quotes.items.length;
-                const quote = quotes.items[quotes.index];
-                const card = createNode("div", {
+                const outgoing = [...quotes.wrapper.children];
+                const build = quote => createNode("div", {
                     class: "quote",
                     children: [createNode("blockquote", { text: quote.content }), createNode("cite", { text: quote.author })]
                 });
-                const outgoing = [...quotes.wrapper.children];
-                quotes.wrapper.appendChild(card);
+                let card, shortest = null;
+                for (let tries = 0; tries < Math.min(20, quotes.items.length); tries++) {
+                    if (card) card.remove();
+                    quotes.index = (quotes.index + 1) % quotes.items.length;
+                    card = build(quotes.items[quotes.index]);
+                    quotes.wrapper.appendChild(card);
+                    if (quotes.fits(card)) { shortest = null; break; }
+                    if (!shortest || card.offsetHeight < shortest.height) shortest = { index: quotes.index, height: card.offsetHeight };
+                }
+                if (shortest) { // none fit: the shortest one tried is the least bad
+                    card.remove();
+                    card = build(quotes.items[shortest.index]);
+                    quotes.wrapper.appendChild(card);
+                }
                 void card.offsetWidth; // start the fade from opacity 0
                 outgoing.forEach(old => {
                     old.classList.remove("current");
@@ -428,6 +462,16 @@
                 history.intervalId = setInterval(history.next, history.interval);
             },
             next: () => {
+                // A story taller than the panel (common on portrait screens) pages down, a
+                // screenful a turn with a line or two kept, until its end has shown.
+                const panel = history.wrapper, story = panel.children[history.current];
+                if (story) {
+                    const end = Math.min(story.offsetTop + story.offsetHeight - panel.clientHeight, panel.scrollHeight - panel.clientHeight);
+                    if (end > story.offsetTop + 1 && panel.scrollTop < end - 1) {
+                        panel.scrollTo({ top: Math.min(panel.scrollTop + panel.clientHeight * 0.9, end), behavior: "smooth" });
+                        return;
+                    }
+                }
                 history.current = (history.current === history.wrapper.children.length - 1) ? 0 : history.current + 1;
                 if (!history.wrapper.children[history.current]) console.log(`No story found for index ${history.current}`);
                 // scrollIntoView would also scroll the page to bring the panel into view.
@@ -586,6 +630,7 @@
                 if (panelSettings(name).enabled === false) {
                     panel.wrapper.remove();
                     if (panel === bg) bg.creditNode.remove();
+                    if (panel === beautiful) beautiful.creditNode.remove();
                     continue;
                 }
                 // In the page before init(), so a panel can measure itself while it builds.

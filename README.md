@@ -1,8 +1,8 @@
 # Duffalo Kiosk
 
-An always-on display for a spare screen. It shows the date and time, the weather, a quotation, what happened on this day in history, and a slowly changing photo backdrop: from Unsplash, an album in Apple Photos or a folder of your own pictures.
+An always-on display for a spare screen. It shows the date and time, the weather, a quotation, what happened on this day in history, a good-news chart from [Beautiful News](https://informationisbeautiful.net/beautifulnews/), and a slowly changing photo backdrop: from Unsplash, an album in Apple Photos or a folder of your own pictures.
 
-![Duffalo Kiosk on a widescreen display: the date and time, a quotation, the forecast and two stories from this day in history, over a photo of a mountain valley reflected in a lake](docs/images/wide.jpg)
+![Duffalo Kiosk on a widescreen display: the date and time, a quotation, a Beautiful News chart about whale populations, the forecast and two stories from this day in history, over a photo of a mountain valley reflected in a lake](docs/images/wide.jpg)
 
 It's laid out to fit any screen, at any resolution: widescreen, 4:3 or portrait.
 
@@ -37,7 +37,7 @@ Open Settings with ⌘,. If the display fills your main screen, move the pointer
   - **Layout and text size:** the layout, which fits the screen's shape by default, and how large everything is.
   - **Updates:** whether to check for new versions.
 - **Panels:**
-  - **What to show:** turn any panel off.
+  - **What to show:** turn any panel on or off. Beautiful News charts are off until you turn them on.
   - **Clock:** switch to 24-hour time.
   - **Weather:** find your town or address by name (or type its coordinates), and choose the units. Forecasts work anywhere in the world.
   - **Photo backdrop:** where the photos come from and how they're shown.
@@ -71,6 +71,7 @@ The app sends nothing about you anywhere. It fetches:
 
 - the forecast for your location, from the National Weather Service (in the US) or Open-Meteo (elsewhere);
 - the day's history stories from Wikipedia;
+- a chart a day from Beautiful News, if you turn it on;
 - headlines from the feed you chose, if any;
 - a daily photo from Unsplash, if you use it;
 - once a day, the number of the latest version from GitHub, unless you turn that off.
@@ -149,7 +150,7 @@ To try a layout or size in a browser without editing the file, add `?layout=port
 - **This day in history:** Wikipedia's [On this day](https://api.wikimedia.org/wiki/Feed_API/Reference/On_this_day), with text under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
 - **Quotations:** about 8,700 entries from John Bartlett's *Familiar Quotations*, 9th edition (1901), from [Project Gutenberg](https://www.gutenberg.org/ebooks/27889). It's in the public domain. `extract_quotes.py` rebuilds `quotes.json` from the Gutenberg EPUB.
 - **Headlines (☰):** the feed you choose. Each publisher's terms apply; most allow personal use.
-- **Beautiful News (off by default, Node server only):** saves one chart a day from [informationisbeautiful.net](https://informationisbeautiful.net/beautifulnews/), for personal use. It needs Google Chrome installed.
+- **Beautiful News charts (off by default):** one chart a day from Information is Beautiful's [Beautiful News](https://informationisbeautiful.net/beautifulnews/), by David McCandless. The charts are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and the display credits them in its corner.
 
 ## For developers
 
@@ -175,3 +176,4 @@ MIT. See [LICENSE](LICENSE).
 - The weather icons are [Meteocons](https://github.com/basmilius/meteocons) by Bas Milius, under the MIT license ([images/icons/LICENSE-meteocons.txt](images/icons/LICENSE-meteocons.txt)).
 - The photo in the screenshots is [Oolah Valley](https://commons.wikimedia.org/wiki/File:Oolah_Valley_(16089307144).jpg), Gates of the Arctic National Park: NPS photo by Cadence Cook, in the public domain.
 - The stories in the screenshots are from Wikipedia, under CC BY-SA, with public-domain portraits of Queen Victoria (Alexander Bassano, 1882) and Arthur Guinness.
+- The chart in the screenshots is [Whale populations are bouncing back](https://informationisbeautiful.net/beautifulnews/3046-whale-populations-bouncing-back/) by David McCandless, InformationIsBeautiful.net, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

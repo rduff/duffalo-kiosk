@@ -93,6 +93,7 @@ struct PanelsTab: View {
                 Toggle("Quotations", isOn: $store.settings.panels.quotes.enabled)
                 Toggle("This day in history", isOn: $store.settings.panels.history.enabled)
                 Toggle("Photo backdrop", isOn: $store.settings.panels.background.enabled)
+                Toggle("Beautiful News charts", isOn: $store.settings.panels.beautiful.enabled)
             }
             Section("Clock") {
                 Toggle("24-hour time", isOn: Binding(get: { !store.settings.panels.clock.hour12 },
