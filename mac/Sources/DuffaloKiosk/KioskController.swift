@@ -224,7 +224,8 @@ final class KioskController: NSObject, WKNavigationDelegate {
     /// kiosk; frames inside the page (the corner-button pages) load normally.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        if url.scheme == SchemeHandler.scheme || action.targetFrame?.isMainFrame == false { return .allow }
+        // Only the kiosk page itself; any link it shows opens in the default browser.
+        if url.scheme == SchemeHandler.scheme { return .allow }
         if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
         return .cancel
     }

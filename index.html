@@ -11,7 +11,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@400..700&family=Lora:ital,wght@0,400..700;1,400..700&family=Montserrat:ital,wght@0,100..900;1,100..900&family=Mulish:ital,wght@0,200..1000;1,200..1000&family=Tangerine:wght@400;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=17">
+    <link rel="stylesheet" href="styles.css?v=18">
 </head>
 
 <body>
@@ -20,7 +20,6 @@
     <div id="modal" hidden>
         <div class="modal-frame">
             <button type="button" class="modal-close" aria-label="Close">×</button>
-            <iframe id="modal-iframe" title="Modal content" hidden></iframe>
             <div id="modal-content" hidden></div>
         </div>
     </div>
@@ -42,7 +41,7 @@
                 weather: { enabled: true, units: "imperial" }, history: { enabled: true },
                 quotes: { enabled: true }, beautiful: { enabled: false },
             },
-            controls: { news: true, links: [] },
+            controls: { news: true },
         };
         let settings = FALLBACK_SETTINGS;
         let settingsText = null;
@@ -221,7 +220,24 @@
         const bg = {
             name: "background",
             wrapper: createNode("div", { id: "background" }),
-            api: async () => { return await fetch(`${api}/list/backgrounds`).then(res => res.json()); },
+            // Each entry is an image address, or { url, credit } for a photo that needs a credit.
+            api: async () => {
+                const list = await fetch(`${api}/list/backgrounds`).then(res => res.json());
+                return Array.isArray(list) ? list.map(e => typeof e === "string" ? { url: e } : e).filter(e => e && e.url) : list;
+            },
+            slide: entry => createNode("div", { class: "slide", "data-bg": entry.url, ...(entry.credit ? { "data-credit": JSON.stringify(entry.credit) } : {}) }),
+            // "Photo by … on Unsplash" for the photo showing, linked as Unsplash asks.
+            creditNode: createNode("div", { id: "photo-credit", hidden: "" }),
+            showCredit(slide) {
+                const node = bg.creditNode;
+                node.innerHTML = "";
+                let credit = null;
+                try { credit = slide?.dataset.credit ? JSON.parse(slide.dataset.credit) : null; } catch { credit = null; }
+                node.hidden = !credit;
+                if (!credit) return;
+                node.append("Photo by ", createNode("a", { href: credit.link, text: credit.name }),
+                            " on ", createNode("a", { href: credit.sourceLink, text: credit.source }));
+            },
             // Minutes per photo, from settings; 10 if unset.
             get interval() { return Math.max(Number(panelSettings("background").interval) || 10, 0.25) * 60000; },
             // "fit" shows the whole photo over a blurred, darkened copy of itself (a portrait
@@ -252,13 +268,13 @@
                 if (bg.intervalId) clearInterval(bg.intervalId);
                 bg.json = await bg.api();
                 if (!Array.isArray(bg.json)) throw new Error(`backgrounds API returned no list: ${JSON.stringify(bg.json).slice(0, 120)}`);
+                if (!bg.json.length) throw new Error("no backdrops to show yet");
                 shuffle(bg.json);
-                bg.json.forEach(image => {
-                    const slide = createNode("div", { class: "slide", "data-bg": image });
-                    bg.wrapper.appendChild(slide);
-                });
+                bg.json.forEach(entry => bg.wrapper.appendChild(bg.slide(entry)));
+                if (!bg.creditNode.isConnected) document.body.appendChild(bg.creditNode);
                 await bg.loadSlide(bg.wrapper.children[bg.index]);
                 bg.wrapper.children[bg.index].classList.add("active");
+                bg.showCredit(bg.wrapper.children[bg.index]);
                 const next = (bg.index + 1) % bg.wrapper.children.length;
                 bg.loadSlide(bg.wrapper.children[next]);
                 bg.intervalId = setInterval(bg.tick, bg.interval);
@@ -279,15 +295,15 @@
                 const slides = [...bg.wrapper.children];
                 const active = slides.find(slide => slide.classList.contains("active"));
                 if (!active) return; // init() is mid-rebuild; it is reading the list itself
-                const listed = new Set(list);
+                const listed = new Set(list.map(entry => entry.url));
                 const known = new Set(slides.map(slide => slide.dataset.bg));
                 slides.filter(slide => slide !== active && !listed.has(slide.dataset.bg)).forEach(slide => slide.remove());
-                const added = list.filter(url => !known.has(url));
+                const added = list.filter(entry => !known.has(entry.url));
                 shuffle(added);
-                active.after(...added.map(url => createNode("div", { class: "slide", "data-bg": url })));
+                active.after(...added.map(bg.slide));
                 bg.index = [...bg.wrapper.children].indexOf(active);
                 bg.loadSlide(bg.wrapper.children[(bg.index + 1) % bg.wrapper.children.length]);
-                if (added.length) log(`added ${added.length} new background(s): ${added.map(url => url.split("/").pop()).join(", ")}`);
+                if (added.length) log(`added ${added.length} new background(s)`);
             },
             next() {
                 bg.wrapper.children[bg.index].classList.remove("active");
@@ -295,6 +311,7 @@
                 bg.index = bg.index === children - 1 ? 0 : bg.index + 1;
                 bg.loadSlide(bg.wrapper.children[bg.index]);
                 bg.wrapper.children[bg.index].classList.add("active");
+                bg.showCredit(bg.wrapper.children[bg.index]);
                 const next = (bg.index + 1) % children;
                 bg.loadSlide(bg.wrapper.children[next]);
             }
@@ -462,6 +479,8 @@
                 const container = createNode("div", { class: "container" });
                 container.appendChild(weather.current(json.conditions.properties, json.alerts || []));
                 container.appendChild(weather.forecast(json.forecast));
+                // Open-Meteo, used outside the US, asks for a credit.
+                if (json.credit) container.appendChild(createNode("a", { class: "weather-credit", href: json.credit.link, text: json.credit.text }));
                 weather.wrapper.appendChild(container);
                 weather.fit();
             },
@@ -523,7 +542,7 @@
                 let badge = document.createDocumentFragment();
                 const desc = obs.textDescription || "";
                 const iconPath = obs.icon || "";
-                const sun = (iconPath.split('/')[5] === "day");
+                const sun = obs.isDaytime ?? (iconPath.split('/')[5] === "day");
                 const src = weather.iconFor(desc, sun);
                 if (src) badge.appendChild(createNode("img", { src, class: "icon" }));
                 else {
@@ -542,10 +561,10 @@
                 const windSpeed = obs.windSpeed && obs.windSpeed.value != null ? obs.windSpeed.value : 0;
                 const windDir = obs.windDirection && obs.windDirection.value != null ? obs.windDirection.value : null;
                 if (windSpeed > 0) {
-                    let windGustSpeed = obs.windGust && obs.windGust.value != null ? obs.windGust.value : null;
-                    let windGust = "";
-                    if (windGustSpeed > 0) windGust = "<br>Gusting to " + speed(windGustSpeed);
-                    wind = createNode("div", { class: "wind", html: `Winds ${windDir != null ? windDir + '°' + windGust : ''} at ${speed(windSpeed)}` });
+                    const windGustSpeed = obs.windGust && obs.windGust.value != null ? obs.windGust.value : null;
+                    const gust = windGustSpeed > windSpeed ? `<br>Gusting to ${speed(windGustSpeed)}` : "";
+                    const from = windDir != null ? ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(windDir / 45) % 8] + " " : "";
+                    wind = createNode("div", { class: "wind", html: `Winds ${from}at ${speed(windSpeed)}${gust}` });
                 }
                 // Humidity
                 const humidityVal = obs.relativeHumidity && obs.relativeHumidity.value != null ? Math.round(obs.relativeHumidity.value) : "--";
@@ -566,6 +585,7 @@
             for (const [name, panel] of Object.entries(ALL_PANELS)) {
                 if (panelSettings(name).enabled === false) {
                     panel.wrapper.remove();
+                    if (panel === bg) bg.creditNode.remove();
                     continue;
                 }
                 // In the page before init(), so a panel can measure itself while it builds.
@@ -613,20 +633,11 @@
             }
         });
 
-        // The corner buttons: any links from settings (shown in a frame), then the news list.
+        // The corner button that opens the headlines list.
         const MODALS = {};
         function buildControls() {
             const controls = document.getElementById("controls");
             controls.innerHTML = "";
-            (settings.controls?.links ?? []).forEach((link, index) => {
-                if (!link?.url) return;
-                const key = `link${index}`;
-                MODALS[key] = { type: "iframe", src: link.url };
-                controls.appendChild(createNode("button", {
-                    type: "button", class: "control-btn", "data-modal": key,
-                    "aria-label": link.label || link.url, text: link.icon || "↗"
-                }));
-            });
             if (settings.controls?.news !== false) {
                 MODALS.news = { type: "news", endpoint: `${api}/news` };
                 controls.appendChild(createNode("button", {
@@ -638,7 +649,6 @@
             });
         }
         const modal = document.getElementById("modal");
-        const modalIframe = document.getElementById("modal-iframe");
         const modalContent = document.getElementById("modal-content");
         const news = {
             render: data => {
@@ -671,13 +681,9 @@
         async function openModal(key) {
             const conf = MODALS[key];
             if (!conf) return;
-            modalIframe.hidden = true;
             modalContent.hidden = true;
             modal.hidden = false;
-            if (conf.type === "iframe") {
-                modalIframe.src = conf.src;
-                modalIframe.hidden = false;
-            } else if (conf.type === "news") {
+            if (conf.type === "news") {
                 modalContent.hidden = false;
                 modalContent.innerHTML = `<div class="news-empty">Loading…</div>`;
                 try {
@@ -693,8 +699,6 @@
         function closeModal() {
             if (modal.hidden) return;
             modal.hidden = true;
-            modalIframe.src = "about:blank";
-            modalIframe.hidden = true;
             modalContent.hidden = true;
             modalContent.innerHTML = "";
         }

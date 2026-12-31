@@ -46,33 +46,37 @@ struct KioskSettings: Codable, Equatable, Sendable {
     struct Weather: Codable, Equatable, Sendable {
         var enabled = true
         var location: String?       // "latitude,longitude"
+        var place: String?          // the place's name, as found in Settings, for display
         var units = "imperial"      // imperial or metric
     }
 
     struct Controls: Codable, Equatable, Sendable {
         var news = true
-        var links: [Link] = []
+        var newsFeed: String?       // the RSS or Atom feed the ☰ button lists; no feed, no button
     }
 
-    struct Link: Codable, Equatable, Sendable, Identifiable {
-        var id = UUID()
-        var icon = "↗"
-        var label = ""
-        var url = ""
+    /// Feeds offered in Settings. Any other RSS or Atom address works too.
+    static let suggestedFeeds: [(name: String, url: String)] = [
+        ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+        ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
+        ("The Guardian", "https://www.theguardian.com/international/rss"),
+        ("The New York Times", "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml"),
+    ]
 
-        enum CodingKeys: String, CodingKey { case icon, label, url }
-    }
+    var showsHeadlines: Bool { controls.news && !(controls.newsFeed ?? "").isEmpty }
 
     struct AppOptions: Codable, Equatable, Sendable {
         var display: String?        // the screen's name; nil or a missing screen means the main one
         var fullScreen = true
         var keepAwake = true
+        var checkForUpdates = true
     }
 
     /// What the page gets: no app options and no keys.
     func forPage() -> Data {
         var copy = self
         copy.panels.background.unsplashKey = ""
+        copy.controls.news = showsHeadlines
         guard let data = try? JSONEncoder().encode(copy),
               var dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return Data("{}".utf8) }
         dict.removeValue(forKey: "app")

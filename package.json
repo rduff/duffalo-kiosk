@@ -1,6 +1,6 @@
 {
   "name": "duffalo-kiosk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "An always-on display for a spare screen: time, weather, quotations, this day in history and a photo backdrop",
   "type": "module",
   "main": "server.js",

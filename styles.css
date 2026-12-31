@@ -229,6 +229,35 @@ body[data-layout="portrait"] #stage:not(:has(#history)) {
     object-fit: contain;
 }
 
+/* Unsplash's credit for the photo showing: small, in the bottom-left corner. */
+#photo-credit {
+    position: fixed;
+    left: .75rem;
+    bottom: .5rem;
+    z-index: 5;
+    font-family: "Montserrat", sans-serif;
+    font-size: .75rem;
+    color: rgba(255, 255, 255, .8);
+    text-shadow: 0 0 .25rem rgba(0, 0, 0, .9);
+}
+
+#photo-credit[hidden] {
+    display: none;
+}
+
+#photo-credit a {
+    color: inherit;
+}
+
+#weather .weather-credit {
+    display: block;
+    padding: 0 1.25rem .5rem;
+    text-align: right;
+    font-size: .625rem;
+    color: rgba(255, 255, 255, .6);
+    text-decoration: none;
+}
+
 /* One quote at a time, crossfading: the outgoing and incoming cards share one grid cell,
    so the row is as tall as the quote showing and the art below gives way to a long one. */
 #quotes {
@@ -422,14 +451,6 @@ body[data-layout="portrait"] #history {
     box-shadow: 0 0 2rem rgba(0, 0, 0, 0.75);
 }
 
-#modal iframe {
-    width: 100%;
-    height: 100%;
-    border: 0;
-    display: block;
-}
-
-#modal iframe[hidden],
 #modal #modal-content[hidden] {
     display: none;
 }

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Duffalo Kiosk: a sun that is also a clock, setting over mountains and a lake.
+       Laid out on macOS's icon grid: an 824-point rounded square centred on a 1024 canvas. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2b64"/>
+      <stop offset="0.45" stop-color="#5b4b8a"/>
+      <stop offset="0.72" stop-color="#e0796b"/>
+      <stop offset="0.9" stop-color="#f6b26b"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e79a74"/>
+      <stop offset="0.35" stop-color="#6e5a8f"/>
+      <stop offset="1" stop-color="#1d2b64"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.45" r="0.6">
+      <stop offset="0" stop-color="#fff6d8"/>
+      <stop offset="0.7" stop-color="#ffd27a"/>
+      <stop offset="1" stop-color="#ffb347"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd27a" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffd27a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="tile">
+      <rect x="100" y="100" width="824" height="824" rx="185" ry="185"/>
+    </clipPath>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="#1d2b64"/>
+  </g>
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="560" fill="url(#sky)"/>
+    <rect x="100" y="640" width="824" height="284" fill="url(#lake)"/>
+
+    <!-- The sun-clock at ten past ten, its glow, and its reflection -->
+    <circle cx="512" cy="400" r="245" fill="url(#glow)"/>
+    <circle cx="512" cy="400" r="150" fill="url(#sun)"/>
+    <g fill="#7a3e2e" opacity="0.55">
+      <circle cx="512" cy="280" r="10"/><circle cx="632" cy="400" r="10"/>
+      <circle cx="392" cy="400" r="10"/><circle cx="512" cy="520" r="10"/>
+    </g>
+    <g stroke="#7a3e2e" stroke-linecap="round">
+      <line x1="512" y1="400" x2="447" y2="362" stroke-width="24"/>
+      <line x1="512" y1="400" x2="609" y2="344" stroke-width="18"/>
+    </g>
+    <circle cx="512" cy="400" r="17" fill="#7a3e2e"/>
+    <ellipse cx="512" cy="705" rx="125" ry="15" fill="#ffd27a" opacity="0.55"/>
+    <ellipse cx="512" cy="745" rx="80" ry="9" fill="#ffd27a" opacity="0.35"/>
+
+    <!-- Far range, then near range -->
+    <path d="M100 600 L210 545 L290 585 L380 560 L455 600 L540 568 L630 605 L720 555 L810 595 L924 550 L924 652 L100 652 Z" fill="#3b2f63"/>
+    <path d="M100 652 L190 595 L275 632 L350 590 L440 652 Z M590 652 L690 588 L775 625 L855 580 L924 615 L924 652 Z" fill="#241d45"/>
+    <!-- Their reflection -->
+    <path d="M100 652 L190 709 L275 672 L350 714 L440 652 Z M590 652 L690 716 L775 679 L855 724 L924 689 L924 652 Z" fill="#241d45" opacity="0.45"/>
+    <rect x="100" y="650" width="824" height="4" fill="#ffffff" opacity="0.25"/>
+  </g>
+</svg>

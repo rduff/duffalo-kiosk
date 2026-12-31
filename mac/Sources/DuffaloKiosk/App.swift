@@ -7,10 +7,17 @@ struct DuffaloKioskApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsView(store: delegate.store)
+            SettingsView(store: delegate.store, updates: delegate.updates)
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) {
+                if let release = delegate.updates.available {
+                    Button("Download Version \(release.version)…") { NSWorkspace.shared.open(release.page) }
+                }
+                Button("Check for Updates…") { Task { await delegate.updates.check(showResult: true) } }
+                    .disabled(UpdateChecker.current == nil)
+            }
             CommandMenu("Display") {
                 Button("Reload") { delegate.kiosk?.reload() }
                     .keyboardShortcut("r")
@@ -25,6 +32,7 @@ struct DuffaloKioskApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store: SettingsStore
     let cache: FeedCache
+    let updates = UpdateChecker()
     private(set) var kiosk: KioskController?
     private var ticker: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
@@ -52,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             test.run(kiosk: kiosk)
         } else {
             kiosk.show()
+            updates.schedule(enabled: store.settings.app.checkForUpdates)
         }
 
         // Warm every feed now, then keep them warm.
@@ -80,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             kiosk?.place()
             kiosk?.applyKeepAwake()
         }
+        if old.app.checkForUpdates != new.app.checkForUpdates { updates.schedule(enabled: new.app.checkForUpdates) }
         // The page reads its settings once; reload it, after a pause so a run of edits (typing
         // a location, dragging the text-size slider) reloads it once.
         var pageOld = old, pageNew = new

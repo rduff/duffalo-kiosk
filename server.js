@@ -76,7 +76,7 @@ const DEFAULT_SETTINGS = {
     },
     controls: {
         news: true,
-        links: [],          // [{ "icon": "⌂", "label": "Homebridge", "url": "http://..." }]
+        newsFeed: null,     // the RSS or Atom feed the ☰ button lists; no feed, no button
     },
 };
 const settingsFile = process.env.KIOSK_SETTINGS || path.join(os.homedir(), ".kiosk-settings.json");
@@ -357,7 +357,8 @@ const update = {
     },
     news: async () => {
         try {
-            const url = "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml";
+            const url = settings.current().controls.newsFeed;
+            if (!url) return null;
             const resp = await axios.get(url, { headers: { 'User-Agent': 'Duffalo-Kiosk/1.0', 'Accept': 'application/rss+xml, application/xml, text/xml' }, responseType: 'text', timeout: 10000 });
             const xml = resp.data;
             const namedEntities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -383,7 +384,7 @@ const update = {
                 }
                 return null;
             };
-            const channelTitleMatch = xml.match(/<channel[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/);
+            const channelTitleMatch = xml.match(/<channel[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/) || xml.match(/<feed[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/);
             const items = [];
             const itemRegex = /<item[^>]*>([\s\S]*?)<\/item>/g;
             let m;
@@ -398,8 +399,21 @@ const update = {
                 });
                 if (items.length >= 30) break;
             }
+            // Atom feeds use <entry>, <link href="…">, <summary> and <updated>.
+            const entryRegex = /<entry[^>]*>([\s\S]*?)<\/entry>/g;
+            while (items.length < 30 && (m = entryRegex.exec(xml)) !== null) {
+                const block = m[1];
+                const link = (block.match(/<link\b[^>]*rel="alternate"[^>]*>/) || block.match(/<link\b[^>]*>/) || [""])[0].match(/\bhref="([^"]+)"/);
+                items.push({
+                    title: extract(block, 'title'),
+                    link: link ? decodeEntities(link[1]) : '',
+                    description: extract(block, 'summary') || extract(block, 'content'),
+                    pubDate: extract(block, 'updated') || extract(block, 'published'),
+                    image: findImage(block),
+                });
+            }
             update.news.expires = Date.now() + 15 * 60 * 1000;
-            log(`Fetched ${items.length} NYT news items`);
+            log(`Fetched ${items.length} news items`);
             return { title: channelTitleMatch ? cleanText(channelTitleMatch[1]) : 'News', fetchedAt: new Date().toISOString(), items };
         } catch (err) {
             log(`error fetching news: ${err.message}`);
@@ -595,7 +609,8 @@ cache.add("weather", update.weather, 20 * MINUTE, {
     enabled: shown("weather"),
     key: () => { const { location, units } = settings.panel("weather"); return JSON.stringify([location, units]); }
 });
-cache.add("news", update.news, 15 * MINUTE, { enabled: () => settings.current().controls.news !== false });
+const newsShown = () => settings.current().controls.news !== false && !!settings.current().controls.newsFeed;
+cache.add("news", update.news, 15 * MINUTE, { enabled: newsShown, key: () => settings.current().controls.newsFeed || "" });
 cache.add("quotes", update.quotes, 24 * HOUR, { persist: false, enabled: shown("quotes") });
 cache.add("backgrounds", update.backgrounds, 24 * HOUR, { served: false, persist: false, enabled: shown("background") });
 cache.add("beautiful", update.beautiful, 24 * HOUR, { served: false, persist: false, enabled: shown("beautiful") });
@@ -605,7 +620,11 @@ async function routes(instance) {
     instance.get(`/`, async (_req, reply) => { return reply.sendFile('index.html', app_directory); });
     instance.get(`/styles.css`, async (_req, reply) => { return reply.sendFile('styles.css', app_directory); });
     instance.get(`/favicon.ico`, async (_req, reply) => { return reply.sendFile('favicon.ico', app_directory); });
-    instance.get(`/settings`, async (_req, reply) => { reply.send(settings.current()); });
+    // The page shows the ☰ button only when a feed is chosen.
+    instance.get(`/settings`, async (_req, reply) => {
+        const current = settings.current();
+        reply.send({ ...current, controls: { ...current.controls, news: newsShown() } });
+    });
     instance.get(`/health`, async (_req, reply) => {
         const feeds = {};
         for (const feed of Object.values(cache.feeds)) {

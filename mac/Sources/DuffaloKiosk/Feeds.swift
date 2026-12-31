@@ -7,7 +7,8 @@ enum Feeds {
 
     struct FetchError: LocalizedError {
         let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
+        var status: Int?            // the HTTP status, when the server answered with an error
+        init(_ message: String, status: Int? = nil) { errorDescription = message; self.status = status }
     }
 
     static func all() -> [FeedCache.Feed] {
@@ -19,7 +20,9 @@ enum Feeds {
                   key: { "\($0.panels.weather.location ?? "")|\($0.panels.weather.units)" },
                   fetch: { try await weather($0.panels.weather) }),
             .init(name: "news", ttl: 15 * 60,
-                  enabled: { $0.controls.news }, fetch: { _ in try await news() }),
+                  enabled: { $0.showsHeadlines },
+                  key: { $0.controls.newsFeed ?? "" },
+                  fetch: { try await news($0.controls.newsFeed ?? "") }),
             .init(name: "quotes", ttl: 24 * 3600, dailyAt: (0, 20), persist: false,
                   enabled: { $0.panels.quotes.enabled }, fetch: { _ in try quotes() }),
             .init(name: "backgrounds", ttl: 24 * 3600, dailyAt: (0, 20), persist: false, served: false,
@@ -39,7 +42,7 @@ enum Feeds {
         for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw FetchError("\(url.host ?? urlString) returned \(status)") }
+        guard (200..<300).contains(status) else { throw FetchError("\(url.host ?? urlString) returned \(status)", status: status) }
         return data
     }
 
@@ -65,7 +68,7 @@ enum Feeds {
         return try encode(selected)
     }
 
-    // MARK: - Weather (National Weather Service)
+    // MARK: - Weather (National Weather Service in the US, Open-Meteo elsewhere)
 
     static func weather(_ panel: KioskSettings.Weather) async throws -> Data {
         guard let location = panel.location, !location.isEmpty else {
@@ -73,8 +76,18 @@ enum Feeds {
         }
         let coords = location.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         guard coords.count == 2 else { throw FetchError("weather location \"\(location)\" is not \"latitude,longitude\"") }
+        do {
+            return try await nws(latitude: coords[0], longitude: coords[1], panel: panel)
+        } catch let error as FetchError where error.status == 404 {
+            // NWS answers 404 for anywhere it doesn't forecast, which is outside the US.
+            return try encode(try await OpenMeteo.weather(latitude: coords[0], longitude: coords[1], metric: panel.units == "metric"))
+        }
+    }
+
+    static func nws(latitude: Double, longitude: Double, panel: KioskSettings.Weather) async throws -> Data {
+        let location = "\(latitude),\(longitude)"
         // NWS redirects coordinates given to more than 4 decimal places.
-        let point = try await getJSON(String(format: "https://api.weather.gov/points/%.4f,%.4f", coords[0], coords[1]))
+        let point = try await getJSON(String(format: "https://api.weather.gov/points/%.4f,%.4f", latitude, longitude))
         guard let props = point["properties"] as? [String: Any],
               let forecastURL = props["forecast"] as? String,
               let stationsURL = props["observationStations"] as? String,
@@ -129,9 +142,8 @@ enum Feeds {
 
     // MARK: - Headlines (RSS)
 
-    static func news() async throws -> Data {
-        let data = try await get("https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
-                                 accept: "application/rss+xml, application/xml, text/xml")
+    static func news(_ feed: String) async throws -> Data {
+        let data = try await get(feed, accept: "application/rss+xml, application/atom+xml, application/xml, text/xml")
         let parsed = RSSParser.parse(data)
         guard !parsed.items.isEmpty else { throw FetchError("the news feed had no items") }
         log("Fetched \(parsed.items.count) news items")
@@ -159,22 +171,65 @@ enum Feeds {
 
     // MARK: - Backgrounds (Unsplash)
 
+    /// Picks a new photo once a day. Unsplash's API terms ask apps to show photos from
+    /// Unsplash's own image links, credit the photographer, and report each photo used,
+    /// so this keeps a small record per photo rather than a downloaded copy.
     static func background(key: String) async throws -> Data {
-        let photo = try await getJSON("https://api.unsplash.com/photos/random?query=nature&orientation=landscape",
-                                      headers: ["Authorization": "Client-ID \(key)"])
+        let auth = ["Authorization": "Client-ID \(key)"]
+        let photo = try await getJSON("https://api.unsplash.com/photos/random?query=nature&orientation=landscape&content_filter=high", headers: auth)
         guard let id = photo["id"] as? String, let raw = (photo["urls"] as? [String: Any])?["raw"] as? String else {
             throw FetchError("Unsplash returned no photo")
         }
-        let image = try await get("\(raw)&w=2560&fit=max&q=85", accept: "image/*")
-        let dest = Paths.backgrounds.appendingPathComponent("\(id).jpg")
-        try image.write(to: dest, options: .atomic)
-        let who = ((photo["user"] as? [String: Any])?["name"] as? String) ?? "unknown"
-        log("saved new background \(dest.lastPathComponent) (photo by \(who))")
-        return try encode(["file": dest.lastPathComponent])
+        let user = photo["user"] as? [String: Any] ?? [:]
+        let record = UnsplashPhoto(id: id, raw: raw, name: user["name"] as? String ?? "Unknown",
+                                   profile: (user["links"] as? [String: Any])?["html"] as? String ?? "https://unsplash.com",
+                                   saved: Date())
+        if let download = (photo["links"] as? [String: Any])?["download_location"] as? String {
+            _ = try? await get(download, headers: auth)     // counts as a download, as the terms ask
+        }
+        try JSONEncoder().encode(record).write(to: Paths.backgrounds.appendingPathComponent("\(id).json"), options: .atomic)
+        UnsplashPhoto.prune()
+        log("chose new background \(id) (photo by \(record.name))")
+        return try encode(["id": id])
     }
 }
 
-/// Reads an RSS 2.0 feed into the items the news list shows.
+/// A backdrop chosen from Unsplash: where to load it from, and whom to credit.
+struct UnsplashPhoto: Codable {
+    let id: String
+    let raw: String
+    let name: String
+    let profile: String
+    let saved: Date
+
+    static let referral = "utm_source=duffalo_kiosk&utm_medium=referral"
+    static let keep = 365
+
+    static func all() -> [UnsplashPhoto] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: Paths.backgrounds.path)) ?? []
+        return names.filter { $0.hasSuffix(".json") }.compactMap {
+            (try? Data(contentsOf: Paths.backgrounds.appendingPathComponent($0))).flatMap { try? JSONDecoder().decode(UnsplashPhoto.self, from: $0) }
+        }.sorted { $0.saved > $1.saved }
+    }
+
+    /// A year of daily photos is plenty to rotate through.
+    static func prune() {
+        for old in all().dropFirst(keep) {
+            try? FileManager.default.removeItem(at: Paths.backgrounds.appendingPathComponent("\(old.id).json"))
+        }
+    }
+
+    /// What the page gets: the image at the screen's size, and the credit with its links.
+    func entry(maxPixel: Int) -> [String: Any] {
+        let join = profile.contains("?") ? "&" : "?"
+        let size = (raw.contains("?") ? "&" : "?") + "w=\(maxPixel)&fit=max&q=80"
+        return ["url": raw + size,
+                "credit": ["name": name, "link": profile + join + Self.referral,
+                           "source": "Unsplash", "sourceLink": "https://unsplash.com/?\(Self.referral)"]]
+    }
+}
+
+/// Reads an RSS 2.0 or Atom feed into the items the news list shows.
 final class RSSParser: NSObject, XMLParserDelegate {
     private(set) var title = ""
     private(set) var items: [[String: String]] = []
@@ -192,11 +247,17 @@ final class RSSParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
         text = ""
-        if name == "item" { inItem = true; item = [:] }
-        if inItem, name == "media:content", item?["image"] == nil,
+        if name == "item" || name == "entry" { inItem = true; item = [:] }
+        guard inItem else { return }
+        if name == "media:content", item?["image"] == nil,
            attributes["medium"] == "image" || (attributes["type"] ?? "").hasPrefix("image/"),
            let url = attributes["url"] {
             item?["image"] = url
+        }
+        if name == "media:thumbnail", item?["image"] == nil, let url = attributes["url"] { item?["image"] = url }
+        // Atom: <link rel="alternate" href="…"/>; a link with no rel is the alternate one.
+        if name == "link", let href = attributes["href"], (attributes["rel"] ?? "alternate") == "alternate" {
+            item?["link"] = href
         }
     }
 
@@ -209,8 +270,12 @@ final class RSSParser: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
         let clean = Self.clean(text)
         if inItem {
-            if ["title", "link", "description", "pubDate"].contains(name) { item?[name] = clean }
-            if name == "item", let done = item {
+            // Atom names: summary or content for the description, updated or published for the date.
+            let field = ["summary": "description", "content": "description", "updated": "pubDate", "published": "pubDate"][name] ?? name
+            if ["title", "link", "description", "pubDate"].contains(field), !clean.isEmpty, item?[field] == nil || field == name {
+                item?[field] = clean
+            }
+            if name == "item" || name == "entry", let done = item {
                 items.append(["title": done["title"] ?? "", "link": done["link"] ?? "", "description": done["description"] ?? "",
                               "pubDate": done["pubDate"] ?? "", "image": done["image"] ?? ""].filter { $0.key != "image" || !$0.value.isEmpty })
                 item = nil

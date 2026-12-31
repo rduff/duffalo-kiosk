@@ -152,8 +152,17 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         default:
             break
         }
-        if urls.isEmpty { return list(Paths.backgrounds, as: "backgrounds") }
+        if urls.isEmpty { return savedBackdrops() }
         return (try? JSONSerialization.data(withJSONObject: urls)) ?? Data("[]".utf8)
+    }
+
+    /// Unsplash photos, each with its credit, then any image files in the backgrounds folder
+    /// (which you can add yourself).
+    private func savedBackdrops() -> Data {
+        let size = maxPixel()
+        let unsplash: [Any] = UnsplashPhoto.all().map { $0.entry(maxPixel: size) }
+        let files = (try? JSONSerialization.jsonObject(with: list(Paths.backgrounds, as: "backgrounds")) as? [Any]) ?? []
+        return (try? JSONSerialization.data(withJSONObject: unsplash + files)) ?? Data("[]".utf8)
     }
 
     private func list(_ dir: URL, as route: String) -> Data {

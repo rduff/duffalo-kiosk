@@ -3,7 +3,7 @@
 #
 #   ./build.sh            a universal (Apple silicon + Intel) build, signed ad hoc, for this Mac
 #   ./build.sh --release  the same, signed with a Developer ID for others to run
-#                         (SIGN_IDENTITY overrides which; notarizing comes later)
+#                         (SIGN_IDENTITY overrides which); release.sh then notarizes it
 #
 # The page's files are copied in from the repo root, so the app always shows the same page
 # as the Node server.
@@ -29,6 +29,7 @@ cp "$BIN" "$APP/Contents/MacOS/DuffaloKiosk"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Info.plist > "$APP/Contents/Info.plist"
 for f in index.html styles.css favicon.ico quotes.json; do cp "$REPO/$f" "$APP/Contents/Resources/Web/"; done
 cp -R "$REPO/images/icons" "$APP/Contents/Resources/Web/images/icons"
+cp Icon/AppIcon.icns "$APP/Contents/Resources/"
 
 if [ $RELEASE = 1 ]; then
   IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}

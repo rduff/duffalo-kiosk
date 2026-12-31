@@ -84,9 +84,9 @@ enum SettingsSnapshot {
         guard let i = args.firstIndex(of: "--settings-snapshot"), i + 1 < args.count else { return false }
         let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
         let tabs: [(String, AnyView)] = [
-            ("general", AnyView(GeneralTab(store: store))),
+            ("general", AnyView(GeneralTab(store: store, updates: UpdateChecker()))),
             ("panels", AnyView(PanelsTab(store: store))),
-            ("buttons", AnyView(ButtonsTab(store: store))),
+            ("headlines", AnyView(HeadlinesTab(store: store))),
         ]
         for (name, view) in tabs {
             let host = NSHostingView(rootView: view.frame(width: 520).fixedSize(horizontal: false, vertical: true))
