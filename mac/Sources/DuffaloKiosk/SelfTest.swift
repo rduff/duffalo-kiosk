@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import SwiftUI
+import Photos
 
 /// `DuffaloKiosk --self-test out.png [--size 1920x1080] [--wait 8] [--probe probe.js]`
 /// renders the page at a given size, prints what the probe script returns (as JSON) and
@@ -95,6 +96,38 @@ enum SettingsSnapshot {
             let url = dir.appendingPathComponent("settings-\(name).png")
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
             print("wrote \(url.path)")
+        }
+        exit(0)
+    }
+}
+
+/// `DuffaloKiosk --photos-report` prints whether the app may read Photos and, if so, its
+/// albums and a test render of one photo. It asks for access only when given --ask.
+@MainActor
+enum PhotosReport {
+    static func runIfAsked() async -> Bool {
+        guard CommandLine.arguments.contains("--photos-report") else { return false }
+        let names: [PHAuthorizationStatus: String] = [.notDetermined: "not asked yet", .restricted: "restricted", .denied: "denied", .authorized: "allowed", .limited: "limited"]
+        if PhotoLibrary.status == .notDetermined, CommandLine.arguments.contains("--ask") {
+            print("asking for access…")
+            _ = await PhotoLibrary.requestAccess()
+        }
+        print("Photos access: \(names[PhotoLibrary.status] ?? "\(PhotoLibrary.status.rawValue)")")
+        guard PhotoLibrary.canRead else { exit(0) }
+        let albums = await Task.detached { PhotoLibrary.albums() }.value
+        for album in albums.prefix(15) { print("  \(album.title): \(album.count) photos  [\(album.id)]") }
+        if albums.count > 15 { print("  … and \(albums.count - 15) more") }
+        if let first = albums.first(where: { $0.count > 0 }) {
+            let ids = await Task.detached { PhotoLibrary.assetIDs(album: first.id) }.value
+            for id in ids.prefix(3) {
+                let original = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+                    .map { "\($0.pixelWidth)x\($0.pixelHeight)" } ?? "?"
+                if let data = await PhotoLibrary.jpeg(id: id, maxPixel: 2560), let rep = NSBitmapImageRep(data: data) {
+                    print("rendered a photo from \(first.title): original \(original), rendered \(rep.pixelsWide)x\(rep.pixelsHigh), \(data.count / 1024) KB")
+                } else {
+                    print("could not render a photo (original \(original)) from \(first.title)")
+                }
+            }
         }
         exit(0)
     }

@@ -38,11 +38,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("starting \(Paths.appName) \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"); page files in \(Paths.web.path)")
+        Task.detached(priority: .background) { PhotoSources.pruneCache() }
         let kiosk = KioskController(store: store, cache: cache)
         self.kiosk = kiosk
         store.onChange = { [weak self] old, new in self?.settingsChanged(from: old, to: new) }
 
         if SettingsSnapshot.runIfAsked(store: store) { return }
+        if CommandLine.arguments.contains("--photos-report") {
+            Task { _ = await PhotosReport.runIfAsked() }
+            return
+        }
         if let test = SelfTest(arguments: CommandLine.arguments) {
             test.run(kiosk: kiosk)
         } else {

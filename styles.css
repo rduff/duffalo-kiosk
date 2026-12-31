@@ -50,6 +50,27 @@ body {
     opacity: 1;
 }
 
+/* The whole photo, over a blurred and darkened copy that fills the rest of the screen. */
+#background .slide.fit::before,
+#background .slide.fit::after {
+    content: "";
+    position: absolute;
+    background-image: var(--photo);
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+#background .slide.fit::before {
+    inset: -3rem;
+    background-size: cover;
+    filter: blur(2rem) brightness(0.55);
+}
+
+#background .slide.fit::after {
+    inset: 0;
+    background-size: contain;
+}
+
 /* --- Layouts ---------------------------------------------------------------
    Every size is in rem, and the script sets the root font size so the chosen layout fills
    the screen: 16px on the screen size a layout was designed for (wide 1920x1080, compact

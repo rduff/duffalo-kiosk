@@ -27,7 +27,7 @@ Then open <http://localhost:3000/kiosk/> and make the window full screen. The se
 
 ## The Mac app (in progress)
 
-`mac/` holds a native Mac app that shows the same page without Node or a browser. It fetches the feeds itself, fills a chosen display, keeps the screen awake, hides an idle pointer, reloads the page if it crashes or freezes, and has a Settings window (⌘,) for everything below. It needs macOS 14 or later and Xcode's command-line tools to build:
+`mac/` holds a native Mac app that shows the same page without Node or a browser. It fetches the feeds itself, fills a chosen display, keeps the screen awake, hides an idle pointer, reloads the page if it crashes or freezes, and has a Settings window (⌘,) for everything below. Its backdrop can also show an album from Apple Photos or a folder of pictures. It needs macOS 14 or later and Xcode's command-line tools to build:
 
 ```bash
 cd mac
@@ -59,6 +59,10 @@ Settings live in `~/.kiosk-settings.json`; set `KIOSK_SETTINGS` to use another p
 | `panels.clock.hour12` | `true` | 12- or 24-hour time |
 | `panels.weather.location` | none | `"latitude,longitude"`; the weather panel needs it |
 | `panels.weather.units` | `"imperial"` | `"imperial"` or `"metric"` |
+| `panels.background.interval` | `10` | Minutes per photo |
+| `panels.background.fit` | `"fill"` | `"fill"` crops each photo to cover the screen; `"fit"` shows the whole photo on a blurred copy of itself |
+| `panels.background.source` | `"unsplash"` | Mac app only: `"unsplash"`, `"photos"` (an album in Apple Photos, chosen in Settings) or `"folder"` |
+| `panels.background.folder` | none | Mac app only: the folder for `"folder"`; `panels.background.subfolders` (default `true`) includes its subfolders |
 | `controls.news` | `true` | The ☰ button, which opens the latest headlines |
 | `controls.links` | `[]` | More corner buttons, each opening a page: `{ "icon": "⌂", "label": "Home", "url": "http://…" }` |
 

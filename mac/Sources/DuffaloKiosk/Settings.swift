@@ -28,7 +28,14 @@ struct KioskSettings: Codable, Equatable, Sendable {
 
     struct Background: Codable, Equatable, Sendable {
         var enabled = true
+        var source = "unsplash"     // unsplash, photos (an Apple Photos album) or folder
         var unsplashKey = ""        // never sent to the page
+        var album: String?          // the album's Photos identifier
+        var albumTitle: String?     // its name, to show in Settings if the album goes away
+        var folder: String?
+        var subfolders = true
+        var interval = 10.0         // minutes per photo
+        var fit = "fill"            // fill (crop to cover the screen) or fit (whole photo, blurred surround)
     }
 
     struct Clock: Codable, Equatable, Sendable {

@@ -34,10 +34,10 @@ if [ $RELEASE = 1 ]; then
   IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
   [ -n "$IDENTITY" ] || { echo "no Developer ID Application identity in the keychain" >&2; exit 1; }
   echo "==> signing with $IDENTITY"
-  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
+  codesign --force --timestamp --options runtime --entitlements DuffaloKiosk.entitlements --sign "$IDENTITY" "$APP"
 else
   echo "==> signing ad hoc (this Mac only)"
-  codesign --force --sign - "$APP"
+  codesign --force --entitlements DuffaloKiosk.entitlements --sign - "$APP"
 fi
 codesign --verify --strict "$APP"
 echo "==> built $(pwd)/$APP"

@@ -35,6 +35,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Duffalo Kiosk shows photos from the album you choose as its backdrop.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Duffalo Kiosk opens the pages you add as buttons, which can be on your local network.</string>
 </dict>

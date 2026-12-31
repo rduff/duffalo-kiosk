@@ -33,6 +33,12 @@ final class KioskController: NSObject, WKNavigationDelegate {
         self.store = store
         self.schemeHandler = SchemeHandler(cache: cache, settings: { [store] in MainActor.assumeIsolated { store.settings } })
         super.init()
+        schemeHandler.maxPixel = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let screen = self?.window?.screen ?? NSScreen.main else { return 2560 }
+                return Int(max(screen.frame.width, screen.frame.height) * screen.backingScaleFactor)
+            }
+        }
     }
 
     func show() {

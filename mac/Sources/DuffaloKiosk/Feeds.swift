@@ -23,7 +23,7 @@ enum Feeds {
             .init(name: "quotes", ttl: 24 * 3600, dailyAt: (0, 20), persist: false,
                   enabled: { $0.panels.quotes.enabled }, fetch: { _ in try quotes() }),
             .init(name: "backgrounds", ttl: 24 * 3600, dailyAt: (0, 20), persist: false, served: false,
-                  enabled: { $0.panels.background.enabled && !$0.panels.background.unsplashKey.isEmpty },
+                  enabled: { $0.panels.background.enabled && $0.panels.background.source == "unsplash" && !$0.panels.background.unsplashKey.isEmpty },
                   key: { $0.panels.background.unsplashKey },
                   fetch: { try await background(key: $0.panels.background.unsplashKey) }),
         ]

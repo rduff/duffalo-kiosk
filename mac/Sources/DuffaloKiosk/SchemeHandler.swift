@@ -13,6 +13,8 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
 
     private let cache: FeedCache
     private let settings: () -> KioskSettings
+    /// The long side, in pixels, of the screen the page is on; photos are scaled to it.
+    var maxPixel: () -> Int = { 2560 }
     private var active = Set<ObjectIdentifier>()
 
     init(cache: FeedCache, settings: @escaping () -> KioskSettings) {
@@ -77,7 +79,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             }
             return .json(Data(#"{"status":"ok"}"#.utf8))
         case "/list/backgrounds":
-            return .json(list(Paths.backgrounds, as: "backgrounds"))
+            return .json(await backgrounds(settings.panels.background))
         case "/list/beautiful":
             return .json(list(Paths.beautiful, as: "beautiful"))
         default:
@@ -85,6 +87,22 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         }
         if path.hasPrefix("/images/icons/") {
             return file(Paths.web.appendingPathComponent("images/icons"), named: String(path.dropFirst("/images/icons/".count)), cacheable: true)
+        }
+        // Photos identifiers and folder paths contain slashes, so they arrive percent-encoded
+        // as one path segment.
+        let encoded = url.path(percentEncoded: true)
+        if encoded.hasPrefix("/kiosk/images/photos/"),
+           let id = String(encoded.dropFirst("/kiosk/images/photos/".count)).removingPercentEncoding {
+            let maxPixel = maxPixel()
+            guard let data = await PhotoLibrary.jpeg(id: id, maxPixel: maxPixel) else { return .error(404, "photo not available") }
+            return Response(type: "image/jpeg", body: data, cacheable: true)
+        }
+        if encoded.hasPrefix("/kiosk/images/folder/"),
+           let relative = String(encoded.dropFirst("/kiosk/images/folder/".count)).removingPercentEncoding,
+           let folder = settings.panels.background.folder {
+            let maxPixel = maxPixel()
+            guard let data = await FolderSource.jpeg(folder: folder, relative: relative, maxPixel: maxPixel) else { return .error(404, "not found") }
+            return Response(type: "image/jpeg", body: data, cacheable: true)
         }
         if path.hasPrefix("/images/backgrounds/") {
             return file(Paths.backgrounds, named: String(path.dropFirst("/images/backgrounds/".count)), cacheable: true)
@@ -109,6 +127,33 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         guard let data = try? Data(contentsOf: url) else { return .error(404, "not found") }
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         return Response(type: type == "text/html" ? "text/html; charset=utf-8" : type, body: data, cacheable: cacheable)
+    }
+
+    /// The backdrop's photos from the chosen source. If that source has nothing to show
+    /// (no access to Photos, a missing album or folder), the saved Unsplash photos stand in
+    /// rather than leaving the screen grey.
+    private func backgrounds(_ panel: KioskSettings.Background) async -> Data {
+        let encode = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
+        var urls: [String] = []
+        switch panel.source {
+        case "photos":
+            if let album = panel.album {
+                urls = await Task.detached { PhotoLibrary.assetIDs(album: album) }.value
+                    .map { "\(Self.origin)/kiosk/images/photos/\(encode($0))" }
+            }
+            if urls.isEmpty { log("no photos to show from Photos (access: \(PhotoLibrary.status.rawValue), album: \(panel.albumTitle ?? "none")); using saved backdrops") }
+        case "folder":
+            if let folder = panel.folder {
+                let subfolders = panel.subfolders
+                urls = await Task.detached { FolderSource.list(folder: folder, subfolders: subfolders) }.value
+                    .map { "\(Self.origin)/kiosk/images/folder/\(encode($0))" }
+            }
+            if urls.isEmpty { log("no photos found in \(panel.folder ?? "(no folder chosen)"); using saved backdrops") }
+        default:
+            break
+        }
+        if urls.isEmpty { return list(Paths.backgrounds, as: "backgrounds") }
+        return (try? JSONSerialization.data(withJSONObject: urls)) ?? Data("[]".utf8)
     }
 
     private func list(_ dir: URL, as route: String) -> Data {

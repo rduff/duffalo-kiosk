@@ -11,7 +11,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@400..700&family=Lora:ital,wght@0,400..700;1,400..700&family=Montserrat:ital,wght@0,100..900;1,100..900&family=Mulish:ital,wght@0,200..1000;1,200..1000&family=Tangerine:wght@400;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=16">
+    <link rel="stylesheet" href="styles.css?v=17">
 </head>
 
 <body>
@@ -222,13 +222,26 @@
             name: "background",
             wrapper: createNode("div", { id: "background" }),
             api: async () => { return await fetch(`${api}/list/backgrounds`).then(res => res.json()); },
-            interval: 600000, // 10 minutes in milliseconds
+            // Minutes per photo, from settings; 10 if unset.
+            get interval() { return Math.max(Number(panelSettings("background").interval) || 10, 0.25) * 60000; },
+            // "fit" shows the whole photo over a blurred, darkened copy of itself (a portrait
+            // photo on a landscape screen, say) instead of cropping it to fill the screen.
+            get fit() { return panelSettings("background").fit === "fit"; },
             loadSlide(slide) {
                 return new Promise(resolve => {
                     const url = slide.dataset.bg;
-                    if (!url || slide.style.backgroundImage) return resolve();
+                    if (!url || slide.dataset.loaded) return resolve();
                     const img = new Image();
-                    img.onload = () => { slide.style.backgroundImage = `url('${url}')`; resolve(); };
+                    img.onload = () => {
+                        slide.dataset.loaded = "1";
+                        if (bg.fit) {
+                            slide.classList.add("fit");
+                            slide.style.setProperty("--photo", `url('${url}')`);
+                        } else {
+                            slide.style.backgroundImage = `url('${url}')`;
+                        }
+                        resolve();
+                    };
                     img.onerror = resolve;
                     img.src = url;
                 });
