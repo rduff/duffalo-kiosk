@@ -1,0 +1,11 @@
+node_modules/
+*.log
+.DS_Store
+
+# Downloaded or generated at run time
+images/backgrounds/
+images/beautiful/
+cache/
+
+# Quotation source book; quotes.json is generated from it by extract_quotes.py
+*.epub

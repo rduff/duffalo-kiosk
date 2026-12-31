@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kiosk</title>
+    <link rel="icon" href="favicon.ico">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@400..700&family=Lora:ital,wght@0,400..700;1,400..700&family=Montserrat:ital,wght@0,100..900;1,100..900&family=Mulish:ital,wght@0,200..1000;1,200..1000&family=Tangerine:wght@400;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="styles.css?v=16">
+</head>
+
+<body>
+    <div id="stage"></div>
+    <div id="controls"></div>
+    <div id="modal" hidden>
+        <div class="modal-frame">
+            <button type="button" class="modal-close" aria-label="Close">×</button>
+            <iframe id="modal-iframe" title="Modal content" hidden></iframe>
+            <div id="modal-content" hidden></div>
+        </div>
+    </div>
+    <script>
+
+        // Self-contained: always talk to whatever origin served this page.
+        const api = `${window.location.origin}/kiosk`;
+        
+        console.log(`Using API endpoint: ${api}`);
+
+        // The server merges the user's settings file over its defaults. This copy is only
+        // for when the server can't be reached: show everything, as before settings existed.
+        const FALLBACK_SETTINGS = {
+            layout: "auto",
+            textScale: 1,
+            panels: {
+                background: { enabled: true }, calendar: { enabled: true }, clock: { enabled: true, hour12: true },
+                weather: { enabled: true, units: "imperial" }, history: { enabled: true },
+                quotes: { enabled: true }, beautiful: { enabled: false },
+            },
+            controls: { news: true, links: [] },
+        };
+        let settings = FALLBACK_SETTINGS;
+        let settingsText = null;
+
+        async function fetchSettings() {
+            const resp = await fetch(`${api}/settings`, { cache: "no-store" });
+            if (!resp.ok) throw new Error(resp.statusText);
+            return await resp.text();
+        }
+
+        // ?layout=portrait&textScale=1.2 tries a layout or size without editing the settings file.
+        function applyOverrides(value) {
+            const params = new URLSearchParams(location.search);
+            if (params.has("layout")) value.layout = params.get("layout");
+            if (params.has("textScale")) value.textScale = Number(params.get("textScale"));
+            return value;
+        }
+
+        async function loadSettings() {
+            try {
+                settingsText = await fetchSettings();
+                settings = JSON.parse(settingsText);
+            } catch (err) {
+                console.error("settings unavailable", err);
+                log(`settings unavailable, showing everything: ${err.message}`);
+                settings = structuredClone(FALLBACK_SETTINGS);
+            }
+            applyOverrides(settings);
+        }
+
+        // Editing the settings file takes effect on the display within a minute.
+        function watchSettings() {
+            setInterval(async () => {
+                try {
+                    const text = await fetchSettings();
+                    if (settingsText !== null && text !== settingsText) {
+                        log("settings changed; reloading");
+                        location.reload();
+                    }
+                } catch (_) { /* server restarting or down: keep showing what we have */ }
+            }, 60000);
+        }
+
+        const panelSettings = name => settings.panels?.[name] ?? {};
+
+        // Each layout is designed at one screen size, where the root font is 16px. On other
+        // screens of the same shape everything scales with the root font; between shapes,
+        // the grid in styles.css rearranges the panels.
+        const LAYOUTS = {
+            wide: { width: 1920, height: 1080 },     // 16:9, 16:10, ultrawide
+            compact: { width: 1440, height: 1080 },  // 4:3, 5:4, square
+            portrait: { width: 1080, height: 1920 }, // any screen taller than wide
+        };
+        function chooseLayout(width, height) {
+            const ratio = width / height;
+            return ratio >= 1.45 ? "wide" : ratio >= 0.85 ? "compact" : "portrait";
+        }
+        function applyLayout() {
+            const width = window.innerWidth, height = window.innerHeight;
+            const name = LAYOUTS[settings.layout] ? settings.layout : chooseLayout(width, height);
+            const design = LAYOUTS[name];
+            const scale = Math.min(width / design.width, height / design.height) * (Number(settings.textScale) || 1);
+            document.documentElement.style.fontSize = `${Math.max(16 * scale, 6).toFixed(2)}px`;
+            document.body.dataset.layout = name;
+            calendar.fit();
+            if (weather.wrapper.isConnected) weather.render(); // brings back periods fit() dropped
+        }
+
+        function createNode(type, attributes) {
+            const element = document.createElement(type);
+            for (const [key, value] of Object.entries(attributes)) {
+                if (key === "children") value.forEach(child => { if (child instanceof Node) element.appendChild(child); });
+                else if (key === "text") element.appendChild(document.createTextNode(value));
+                else if (key === "html") element.innerHTML = value;
+                else element.setAttribute(key, value);
+            }
+            return element;
+        }
+
+        function unavailable(wrapper, label) {
+            wrapper.innerHTML = "";
+            wrapper.appendChild(createNode("div", { class: "unavailable", text: `${label} unavailable` }));
+        }
+
+        // A panel that failed on load used to stay blank until its daily refresh, so a few
+        // minutes of network trouble cost a whole day of display. Back off and try again.
+        const RETRY_BASE = 30000, RETRY_CAP = 600000;
+        function scheduleRetry(panel) {
+            panel.failures = (panel.failures || 0) + 1;
+            const delay = Math.min(RETRY_BASE * 2 ** (panel.failures - 1), RETRY_CAP);
+            if (panel.retryId) clearTimeout(panel.retryId);
+            panel.retryId = setTimeout(async () => {
+                try { await panel.init(); panel.failures = 0; }
+                catch (err) { log(`Retry of ${panel.name} failed: ${err.message}`); scheduleRetry(panel); }
+            }, delay);
+            log(`${panel.name} retry scheduled in ${Math.round(delay / 1000)}s`);
+        }
+
+        // Day-long timers can fire up to a second early (seen on macOS). Running then put midnight tasks on
+        // the previous day and, since today's target was still ahead, ran them again a second
+        // later. So an early fire just waits out the remainder, and the task runs once, on time.
+        function runat(hour, minute, second, func) {
+            const target = new Date();
+            target.setHours(hour, minute, second, 0);
+            if (target <= Date.now()) target.setDate(target.getDate() + 1);
+            const label = func?.name || "task";
+            log(`runat: scheduling ${label} at ${target.toLocaleString()}`);
+            const fire = async () => {
+                if (Date.now() < target) return setTimeout(fire, target - Date.now());
+                try { await func(); }
+                catch (e) { log(`runat: ${label} threw: ${e?.message ?? e}`); }
+                finally { runat(hour, minute, second, func); }
+            };
+            setTimeout(fire, target - Date.now());
+        }
+
+        function shuffle(array) {
+            // A non-array here (e.g. an API error object) would make currentIndex NaN and
+            // spin this loop forever, freezing the whole page.
+            if (!Array.isArray(array)) return;
+            let currentIndex = array.length;
+            while (currentIndex != 0) {
+                let randomIndex = Math.floor(Math.random() * currentIndex);
+                currentIndex--;
+                [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+            }
+        }
+
+        function log(message) {
+            fetch(`${api}/log`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message })
+            })
+                .then(response => response.json())
+                .catch(error => console.error('Error:', error));
+        }
+
+        const calendar = {
+            name: "calendar",
+            wrapper: createNode("h1", { id: "calendar" }),
+            formatter: new Intl.DateTimeFormat(undefined, { dateStyle: "full" }),
+            init: () => {
+                const now = new Date();
+                calendar.wrapper.innerText = calendar.formatter.format(now);
+                calendar.fit();
+            },
+            // "Wednesday, September 30" is far wider than "Sunday, May 3": shrink to fit the
+            // column rather than run under the next panel.
+            fit: () => {
+                const el = calendar.wrapper;
+                el.style.fontSize = "";
+                if (!el.isConnected || el.scrollWidth <= el.clientWidth) return;
+                const size = parseFloat(getComputedStyle(el).fontSize);
+                el.style.fontSize = `${Math.floor(size * el.clientWidth / el.scrollWidth)}px`;
+            }
+        }
+
+        const clock = {
+            name: "clock",
+            interval: 60000, // 1 minute in milliseconds
+            wrapper: createNode("p", { id: "clock" }),
+            init: function () {
+                clock.next();
+                if (clock.intervalId) clearInterval(clock.intervalId);
+                clock.intervalId = setInterval(clock.next, clock.interval);
+            },
+            next: () => clock.wrapper.innerText = clock.time(),
+            time: () => {
+                const now = new Date();
+                const hour12 = panelSettings("clock").hour12 !== false;
+                return now.toLocaleTimeString([], { hour12, hour: "numeric", minute: "2-digit" });
+            }
+        }
+
+        const bg = {
+            name: "background",
+            wrapper: createNode("div", { id: "background" }),
+            api: async () => { return await fetch(`${api}/list/backgrounds`).then(res => res.json()); },
+            interval: 600000, // 10 minutes in milliseconds
+            loadSlide(slide) {
+                return new Promise(resolve => {
+                    const url = slide.dataset.bg;
+                    if (!url || slide.style.backgroundImage) return resolve();
+                    const img = new Image();
+                    img.onload = () => { slide.style.backgroundImage = `url('${url}')`; resolve(); };
+                    img.onerror = resolve;
+                    img.src = url;
+                });
+            },
+            async init() {
+                bg.index = 0;
+                bg.wrapper.innerHTML = "";
+                if (bg.intervalId) clearInterval(bg.intervalId);
+                bg.json = await bg.api();
+                if (!Array.isArray(bg.json)) throw new Error(`backgrounds API returned no list: ${JSON.stringify(bg.json).slice(0, 120)}`);
+                shuffle(bg.json);
+                bg.json.forEach(image => {
+                    const slide = createNode("div", { class: "slide", "data-bg": image });
+                    bg.wrapper.appendChild(slide);
+                });
+                await bg.loadSlide(bg.wrapper.children[bg.index]);
+                bg.wrapper.children[bg.index].classList.add("active");
+                const next = (bg.index + 1) % bg.wrapper.children.length;
+                bg.loadSlide(bg.wrapper.children[next]);
+                bg.intervalId = setInterval(bg.tick, bg.interval);
+            },
+            // The server downloads a new background every night, but the list used to be read
+            // only at page load, so new images never showed until the page was reloaded.
+            async tick() {
+                bg.next();
+                try { await bg.refresh(); }
+                catch (err) { log(`background list refresh failed: ${err.message}`); }
+            },
+            // Re-read the directory without restarting the slideshow: new images go right after
+            // the current slide (and get preloaded), and slides whose files are gone are dropped
+            // so a deleted image never shows as a blank screen.
+            async refresh() {
+                const list = await bg.api();
+                if (!Array.isArray(list) || !list.length) return;
+                const slides = [...bg.wrapper.children];
+                const active = slides.find(slide => slide.classList.contains("active"));
+                if (!active) return; // init() is mid-rebuild; it is reading the list itself
+                const listed = new Set(list);
+                const known = new Set(slides.map(slide => slide.dataset.bg));
+                slides.filter(slide => slide !== active && !listed.has(slide.dataset.bg)).forEach(slide => slide.remove());
+                const added = list.filter(url => !known.has(url));
+                shuffle(added);
+                active.after(...added.map(url => createNode("div", { class: "slide", "data-bg": url })));
+                bg.index = [...bg.wrapper.children].indexOf(active);
+                bg.loadSlide(bg.wrapper.children[(bg.index + 1) % bg.wrapper.children.length]);
+                if (added.length) log(`added ${added.length} new background(s): ${added.map(url => url.split("/").pop()).join(", ")}`);
+            },
+            next() {
+                bg.wrapper.children[bg.index].classList.remove("active");
+                const children = bg.wrapper.children.length;
+                bg.index = bg.index === children - 1 ? 0 : bg.index + 1;
+                bg.loadSlide(bg.wrapper.children[bg.index]);
+                bg.wrapper.children[bg.index].classList.add("active");
+                const next = (bg.index + 1) % children;
+                bg.loadSlide(bg.wrapper.children[next]);
+            }
+        };
+
+        const beautiful = {
+            name: "beautiful",
+            wrapper: createNode("div", { id: "beautiful" }),
+            api: async () => { return await fetch(`${api}/list/beautiful`).then(res => res.json()); },
+            interval: 60000, // 1 minute in milliseconds
+            loadSlide(slide) {
+                if (slide.dataset.src && !slide.src) {
+                    slide.src = slide.dataset.src;
+                }
+            },
+            async init() {
+                beautiful.index = 0;
+                beautiful.wrapper.innerHTML = "";
+                if (beautiful.intervalId) clearInterval(beautiful.intervalId);
+                const json = await beautiful.api();
+                if (!Array.isArray(json)) throw new Error(`beautiful API returned no list: ${JSON.stringify(json).slice(0, 120)}`);
+                shuffle(json);
+                json.forEach(image => {
+                    const slide = createNode("img", { class: "slide", "data-src": image });
+                    beautiful.wrapper.appendChild(slide);
+                });
+                beautiful.loadSlide(beautiful.wrapper.children[beautiful.index]);
+                beautiful.wrapper.children[beautiful.index].classList.add("current");
+                const next = (beautiful.index + 1) % beautiful.wrapper.children.length;
+                beautiful.loadSlide(beautiful.wrapper.children[next]);
+                beautiful.intervalId = setInterval(beautiful.next.bind(this), beautiful.interval);
+            },
+            next() {
+                beautiful.wrapper.children[beautiful.index].classList.remove("current");
+                const children = beautiful.wrapper.children.length;
+                beautiful.index = beautiful.index === children - 1 ? 0 : beautiful.index + 1;
+                beautiful.loadSlide(beautiful.wrapper.children[beautiful.index]);
+                beautiful.wrapper.children[beautiful.index].classList.add("current");
+                const next = (beautiful.index + 1) % children;
+                beautiful.loadSlide(beautiful.wrapper.children[next]);
+            },
+        };
+
+        const quotes = {
+            name: "quotes",
+            wrapper: createNode("div", { id: "quotes" }),
+            api: async () => { return await fetch(`${api}/quotes`).then(res => res.json()); },
+            interval: 20000,
+            fade: 1000, // matches the opacity transition in styles.css
+            init: async () => {
+                if (quotes.intervalId) clearInterval(quotes.intervalId);
+                const json = await quotes.api();
+                if (!Array.isArray(json) || !json.length) throw new Error(`quotes API returned no list: ${JSON.stringify(json).slice(0, 120)}`);
+                shuffle(json);
+                quotes.items = json;
+                quotes.index = -1;
+                quotes.wrapper.innerHTML = "";
+                quotes.next();
+                quotes.intervalId = setInterval(quotes.next, quotes.interval);
+            },
+            // Only the showing card (and, while it fades out, the last one) is in the page, so
+            // the panel is as tall as the quote it shows.
+            next: () => {
+                if (!quotes.items?.length) return;
+                quotes.index = (quotes.index + 1) % quotes.items.length;
+                const quote = quotes.items[quotes.index];
+                const card = createNode("div", {
+                    class: "quote",
+                    children: [createNode("blockquote", { text: quote.content }), createNode("cite", { text: quote.author })]
+                });
+                const outgoing = [...quotes.wrapper.children];
+                quotes.wrapper.appendChild(card);
+                void card.offsetWidth; // start the fade from opacity 0
+                outgoing.forEach(old => {
+                    old.classList.remove("current");
+                    setTimeout(() => old.remove(), quotes.fade);
+                });
+                card.classList.add("current");
+            }
+        }
+
+        const history = {
+            name: "history",
+            label: "History",
+            wrapper: createNode("div", { id: "history" }),
+            api: async () => { return await fetch(`${api}/history`).then(resp => resp.json()); },
+            interval: 27000,
+            parser: new DOMParser(),
+            init: async () => {
+                history.wrapper.innerHTML = "";
+                if (history.intervalId) clearInterval(history.intervalId);
+                const now = new Date(), month = now.getMonth() + 1, day = now.getDate();
+                const json = await history.api();
+                if (!Array.isArray(json)) throw new Error(`history API returned no list: ${JSON.stringify(json).slice(0, 120)}`);
+                for (let index = 0; index < json.length; index++) {
+                    const event = json[index];
+                    let extractHtml = "";
+                    let thumbSrc = null; // a story without a photo shows none
+                    if (event.pages && event.pages[0]) {
+                        extractHtml = event.pages[0].extract_html || "";
+                        if (event.pages[0].originalimage && event.pages[0].thumbnail) {
+                            thumbSrc = event.pages[0].thumbnail.source;
+                        }
+                    }
+                    history.wrapper.appendChild(history.story(
+                        index,
+                        event.year,
+                        event.text,
+                        extractHtml,
+                        thumbSrc
+                    ));
+                }
+                history.current = 0;
+                history.intervalId = setInterval(history.next, history.interval);
+            },
+            next: () => {
+                history.current = (history.current === history.wrapper.children.length - 1) ? 0 : history.current + 1;
+                if (!history.wrapper.children[history.current]) console.log(`No story found for index ${history.current}`);
+                // scrollIntoView would also scroll the page to bring the panel into view.
+                history.wrapper.scrollTo({ top: history.wrapper.children[history.current].offsetTop, behavior: "smooth" });
+            },
+            story: (index, year, title, description, src) => {
+                const _day = createNode("h2", { text: "On this day in history", class: "day" });
+                const _year = createNode("h3", { text: year, class: "year" });
+                const _badge = createNode("div", { class: "title-package", children: [_day, _year] });
+                const _title = createNode("h4", { text: title, class: "title" });
+                const _flourish = createNode("img", { src: "images/icons/flourish.svg", class: "flourish" });
+                const _image = src ? createNode("img", { src: src, class: "content-image" }) : null;
+                const _description = history.parser.parseFromString(description, "text/html");
+                const _summary = createNode("div", { class: "content", children: _description.body.childNodes });
+                return createNode("div", { class: "story", children: [_badge, _title, _flourish, _image, _summary] });
+            }
+        }
+
+        const weather = {
+            name: "weather",
+            label: "Weather",
+            wrapper: createNode("div", { id: "weather" }),
+            interval: 600000, // 10 minutes
+            init: async () => {
+                // Always ensure a future tick even if fetch fails
+                if (weather.intervalId) clearInterval(weather.intervalId);
+                weather.intervalId = setInterval(weather.init, weather.interval);
+                weather.wrapper.innerHTML = "";
+                try {
+                    const data = await fetch(`${api}/weather`);
+                    if (!data.ok) {
+                        log(`Failed to fetch weather data: ${data.statusText}`);
+                        throw new Error(data.statusText);
+                    }
+                    weather.json = await data.json();
+                    weather.render();
+                } catch (err) {
+                    const error = `Last call failed: ${err.message}`;
+                    console.error(error);
+                    log(error);
+                    unavailable(weather.wrapper, weather.label);
+                    scheduleRetry(weather);
+                }
+            },
+            render: () => {
+                if (!weather.json) return;
+                const json = weather.json;
+                weather.wrapper.innerHTML = "";
+                const container = createNode("div", { class: "container" });
+                container.appendChild(weather.current(json.conditions.properties, json.alerts || []));
+                container.appendChild(weather.forecast(json.forecast));
+                weather.wrapper.appendChild(container);
+                weather.fit();
+            },
+            // Where the panel is shorter than the forecast (small screens, large text), drop
+            // whole periods from the end rather than cut the last one off partway.
+            fit: () => {
+                const list = weather.wrapper.querySelector(".forecast");
+                while (list && list.children.length > 2 && weather.wrapper.scrollHeight > weather.wrapper.clientHeight + 1) {
+                    list.lastElementChild.remove(); // dd
+                    list.lastElementChild.remove(); // dt
+                }
+            },
+            alerts: json => {
+                const wrapper = createNode("div", { class: "alerts" });
+                json.forEach(alert => {
+                    const img = createNode("img", { src: "images/icons/exclamation.svg" });
+                    const head = createNode("h3", { text: alert.head });
+                    wrapper.appendChild(createNode("div", { class: "alert", children: [img, head] }));
+                });
+                return wrapper;
+            },
+            // Shared by current conditions (observation text) and the forecast (NWS shortForecast).
+            // Checked in order, most significant first: a split period like "Mostly Cloudy then
+            // Rain Showers" shows rain, and "Partly Sunny" must reach the partly rule before the
+            // plain-sun one. Each rule names its day icon and its night icon.
+            iconRules: [
+                [/tornado|funnel/i, "tornado", "tornado"],
+                [/thunder|t-storm/i, "tstorms", "tstorms"],
+                [/hail|sleet|\bice\b|freezing/i, "hail", "hail"],
+                [/snow|flurr|blizzard|wintry/i, "snow", "snow"],
+                [/heavy rain/i, "heavy-rain", "heavy-rain"],
+                [/rain|drizzle|shower/i, "rain", "rain-night"],
+                [/fog|mist|haze|smoke|dust/i, "fog", "fog"],
+                [/frost|cold/i, "cold", "cold"],
+                [/wind|breezy|blustery/i, "wind", "wind"],
+                [/partly|mostly sunny|mostly clear/i, "partly-cloudy", "partly-cloudy-night"],
+                [/cloud|overcast/i, "cloudy", "cloudy"],
+                [/sunny|clear|fair/i, "sun", "clear-night"],
+            ],
+            iconFor: (text, isDay) => {
+                const rule = weather.iconRules.find(([pattern]) => pattern.test(text || ""));
+                return rule ? `images/icons/${isDay ? rule[1] : rule[2]}.svg` : null;
+            },
+            forecast: json => {
+                const list = createNode("dl", { class: "forecast" });
+                json.forEach(period => {
+                    list.appendChild(createNode("dt", { text: period.name }));
+                    // Weather cached before isDaytime was sent lacks it; NWS names every night
+                    // period "Tonight", "Overnight" or "<day> Night".
+                    const isDay = period.isDaytime ?? !/night/i.test(period.name);
+                    const src = weather.iconFor(period.shortForecast, isDay);
+                    if (!src) log(`No forecast icon for: ${period.shortForecast}`);
+                    const icon = src ? [createNode("img", { src, class: "forecast-icon", alt: "" })] : [];
+                    list.appendChild(createNode("dd", { children: [...icon, createNode("p", { text: period.forecast })] }));
+                });
+                return list;
+            },
+            current: (obs, alerts) => {
+                let badge = document.createDocumentFragment();
+                const desc = obs.textDescription || "";
+                const iconPath = obs.icon || "";
+                const sun = (iconPath.split('/')[5] === "day");
+                const src = weather.iconFor(desc, sun);
+                if (src) badge.appendChild(createNode("img", { src, class: "icon" }));
+                else {
+                    log(`Unknown weather condition: ${desc}`);
+                    badge.appendChild(createNode("p", { class: "icon", text: desc }));
+                }
+                if (alerts.length > 0) badge.appendChild(weather.alerts(alerts));
+                // NWS observations are metric: °C and km/h.
+                const metric = panelSettings("weather").units === "metric";
+                const speed = kmh => metric ? `${Math.round(kmh)} km/h` : `${Math.round(kmh * 0.621371)} mph`;
+                const tempC = obs.temperature && obs.temperature.value != null ? obs.temperature.value : null;
+                const tempShown = tempC == null ? "--" : Math.round(metric ? tempC : (tempC * 9 / 5) + 32);
+                const temp = createNode("div", { class: "temp", text: `${tempShown}°` });
+                // Wind
+                let wind;
+                const windSpeed = obs.windSpeed && obs.windSpeed.value != null ? obs.windSpeed.value : 0;
+                const windDir = obs.windDirection && obs.windDirection.value != null ? obs.windDirection.value : null;
+                if (windSpeed > 0) {
+                    let windGustSpeed = obs.windGust && obs.windGust.value != null ? obs.windGust.value : null;
+                    let windGust = "";
+                    if (windGustSpeed > 0) windGust = "<br>Gusting to " + speed(windGustSpeed);
+                    wind = createNode("div", { class: "wind", html: `Winds ${windDir != null ? windDir + '°' + windGust : ''} at ${speed(windSpeed)}` });
+                }
+                // Humidity
+                const humidityVal = obs.relativeHumidity && obs.relativeHumidity.value != null ? Math.round(obs.relativeHumidity.value) : "--";
+                const humidity = createNode("div", { class: "humidity", text: `${humidityVal}% rh` });
+                const children = [badge, temp, humidity];
+                if (wind) children.push(wind);
+                const container = createNode("div", { class: "current", children });
+                return container;
+            }
+        }
+
+        // Settings name each panel; "background" is the slideshow object `bg`.
+        const ALL_PANELS = { background: bg, calendar, clock, weather, history, quotes, beautiful };
+        const stage = document.getElementById("stage");
+        let dailyTasksScheduled = false;
+
+        async function init() {
+            for (const [name, panel] of Object.entries(ALL_PANELS)) {
+                if (panelSettings(name).enabled === false) {
+                    panel.wrapper.remove();
+                    continue;
+                }
+                // In the page before init(), so a panel can measure itself while it builds.
+                (panel === bg ? document.body : stage).appendChild(panel.wrapper);
+                try {
+                    await panel.init();
+                    panel.failures = 0;
+                } catch (err) {
+                    console.error(`Failed to init ${panel.name}:`, err);
+                    log(`Failed to init ${panel.name}: ${err.message}`);
+                    if (panel.label) unavailable(panel.wrapper, panel.label);
+                    scheduleRetry(panel);
+                }
+            }
+            if (!dailyTasksScheduled) {
+                dailyTasksScheduled = true;
+                const daily = [[0, 0, "calendar"], [0, 10, "history"], [0, 20, "beautiful"], [0, 30, "quotes"]];
+                for (const [hour, minute, name] of daily) {
+                    if (panelSettings(name).enabled !== false) runat(hour, minute, 0, ALL_PANELS[name].init);
+                }
+            }
+        }
+
+        // Layout is all CSS plus the root font size, so a resize (including macOS's fullscreen
+        // transition, which reports several sizes on the way) only needs applyLayout().
+        let resizeTimer;
+        window.addEventListener("resize", () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(applyLayout, 100);
+        });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "F5") {
+                e.preventDefault();
+                window.location.reload();
+            } else if (e.key === "F11") {
+                e.preventDefault();
+                if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+                else document.exitFullscreen();
+            } else if (e.key === "F1") {
+                e.preventDefault();
+                init();
+            } else if (e.key === "Escape") {
+                closeModal();
+            }
+        });
+
+        // The corner buttons: any links from settings (shown in a frame), then the news list.
+        const MODALS = {};
+        function buildControls() {
+            const controls = document.getElementById("controls");
+            controls.innerHTML = "";
+            (settings.controls?.links ?? []).forEach((link, index) => {
+                if (!link?.url) return;
+                const key = `link${index}`;
+                MODALS[key] = { type: "iframe", src: link.url };
+                controls.appendChild(createNode("button", {
+                    type: "button", class: "control-btn", "data-modal": key,
+                    "aria-label": link.label || link.url, text: link.icon || "↗"
+                }));
+            });
+            if (settings.controls?.news !== false) {
+                MODALS.news = { type: "news", endpoint: `${api}/news` };
+                controls.appendChild(createNode("button", {
+                    type: "button", class: "control-btn", "data-modal": "news", "aria-label": "News", text: "☰"
+                }));
+            }
+            controls.querySelectorAll(".control-btn[data-modal]").forEach(btn => {
+                btn.addEventListener("click", () => openModal(btn.dataset.modal));
+            });
+        }
+        const modal = document.getElementById("modal");
+        const modalIframe = document.getElementById("modal-iframe");
+        const modalContent = document.getElementById("modal-content");
+        const news = {
+            render: data => {
+                modalContent.innerHTML = "";
+                if (!data || !data.items) {
+                    modalContent.appendChild(createNode("div", { class: "news-empty", text: "Unable to load news." }));
+                    return;
+                }
+                const header = createNode("div", { class: "news-header", text: data.title || "News" });
+                modalContent.appendChild(header);
+                const list = createNode("div", { class: "news-list" });
+                data.items.forEach(item => {
+                    const article = createNode("article", { class: "news-item" });
+                    if (item.image) article.appendChild(createNode("img", { class: "news-image", src: item.image, alt: "" }));
+                    const body = createNode("div", { class: "news-body" });
+                    body.appendChild(createNode("h3", { class: "news-title", text: item.title || "" }));
+                    if (item.description) body.appendChild(createNode("p", { class: "news-desc", text: item.description }));
+                    if (item.pubDate) {
+                        const date = new Date(item.pubDate);
+                        const label = isNaN(date) ? item.pubDate : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+                        body.appendChild(createNode("div", { class: "news-date", text: label }));
+                    }
+                    article.appendChild(body);
+                    list.appendChild(article);
+                });
+                modalContent.appendChild(list);
+                modalContent.scrollTop = 0;
+            }
+        };
+        async function openModal(key) {
+            const conf = MODALS[key];
+            if (!conf) return;
+            modalIframe.hidden = true;
+            modalContent.hidden = true;
+            modal.hidden = false;
+            if (conf.type === "iframe") {
+                modalIframe.src = conf.src;
+                modalIframe.hidden = false;
+            } else if (conf.type === "news") {
+                modalContent.hidden = false;
+                modalContent.innerHTML = `<div class="news-empty">Loading…</div>`;
+                try {
+                    const resp = await fetch(conf.endpoint);
+                    if (!resp.ok) throw new Error(resp.statusText);
+                    news.render(await resp.json());
+                } catch (err) {
+                    log(`news fetch failed: ${err.message}`);
+                    modalContent.innerHTML = `<div class="news-empty">Unable to load news.</div>`;
+                }
+            }
+        }
+        function closeModal() {
+            if (modal.hidden) return;
+            modal.hidden = true;
+            modalIframe.src = "about:blank";
+            modalIframe.hidden = true;
+            modalContent.hidden = true;
+            modalContent.innerHTML = "";
+        }
+        document.querySelector(".modal-close").addEventListener("click", closeModal);
+        modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+
+        (function enableDragScroll(el) {
+            const DRAG_THRESHOLD = 6;
+            let active = false, startY = 0, startScroll = 0, moved = 0;
+            el.addEventListener("pointerdown", e => {
+                if (e.button !== 0 && e.pointerType === "mouse") return;
+                active = true;
+                moved = 0;
+                startY = e.clientY;
+                startScroll = el.scrollTop;
+                el.setPointerCapture(e.pointerId);
+            });
+            el.addEventListener("pointermove", e => {
+                if (!active) return;
+                const dy = e.clientY - startY;
+                if (Math.abs(dy) > DRAG_THRESHOLD && !el.classList.contains("is-dragging")) {
+                    el.classList.add("is-dragging");
+                }
+                moved = Math.max(moved, Math.abs(dy));
+                el.scrollTop = startScroll - dy;
+            });
+            const end = e => {
+                if (!active) return;
+                active = false;
+                el.classList.remove("is-dragging");
+                try { el.releasePointerCapture(e.pointerId); } catch (_) { }
+            };
+            el.addEventListener("pointerup", end);
+            el.addEventListener("pointercancel", end);
+        })(modalContent);
+
+        // The date and forecast are measured in their web fonts, which can arrive after the first fit.
+        document.fonts.addEventListener("loadingdone", () => {
+            calendar.fit();
+            if (weather.wrapper.isConnected) weather.render();
+        });
+
+        (async function start() {
+            await loadSettings();
+            applyLayout();
+            buildControls();
+            await init();
+            watchSettings();
+        })();
+    </script>
+
+</body>
+
+</html>
