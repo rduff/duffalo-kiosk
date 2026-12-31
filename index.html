@@ -26,8 +26,9 @@
     </div>
     <script>
 
-        // Self-contained: always talk to whatever origin served this page.
-        const api = `${window.location.origin}/kiosk`;
+        // Self-contained: always talk to whatever served this page, the Node server or the Mac
+        // app. (Built from the page's address: a custom scheme's location.origin can be "null".)
+        const api = new URL("/kiosk", window.location.href).href;
         
         console.log(`Using API endpoint: ${api}`);
 

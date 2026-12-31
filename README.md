@@ -25,6 +25,18 @@ npm start
 
 Then open <http://localhost:3000/kiosk/> and make the window full screen. The server listens only on this machine (127.0.0.1), not on your network.
 
+## The Mac app (in progress)
+
+`mac/` holds a native Mac app that shows the same page without Node or a browser. It fetches the feeds itself, fills a chosen display, keeps the screen awake, hides an idle pointer, reloads the page if it crashes or freezes, and has a Settings window (⌘,) for everything below. It needs macOS 14 or later and Xcode's command-line tools to build:
+
+```bash
+cd mac
+./build.sh            # builds mac/build/Duffalo Kiosk.app for this Mac
+./build.sh --release  # signs with your Developer ID instead
+```
+
+The app keeps its settings in `~/Library/Application Support/Duffalo Kiosk/settings.json` (same format as below) and its log in `~/Library/Logs/Duffalo Kiosk/`. Signed, notarized downloads will come with the first release.
+
 ## Settings
 
 Settings live in `~/.kiosk-settings.json`; set `KIOSK_SETTINGS` to use another path. The file only needs what you want to change; everything else keeps its default. Changes reach the screen within a minute, and a file with a mistake in it is ignored, so the last good settings stay.

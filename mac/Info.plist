@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Duffalo Kiosk</string>
+	<key>CFBundleDisplayName</key>
+	<string>Duffalo Kiosk</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.duffalo.DuffaloKiosk</string>
+	<key>CFBundleExecutable</key>
+	<string>DuffaloKiosk</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.lifestyle</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Robert Duff. MIT License.</string>
+	<!-- The page loads fonts and images over https; the corner buttons can open pages on the
+	     local network (a smart-home dashboard at http://homebridge.local, say). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Duffalo Kiosk opens the pages you add as buttons, which can be on your local network.</string>
+</dict>
+</plist>
